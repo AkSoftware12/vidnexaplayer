@@ -1,5 +1,7 @@
+import 'dart:async';
+
 import 'package:firebase_messaging/firebase_messaging.dart';
-import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 
 import 'new_media_digest.dart';
@@ -58,10 +60,33 @@ class LocalNotifications {
       );
 
       // Tapped while the app was closed: the tap is what launched it.
-      final launch = await _plugin.getNotificationAppLaunchDetails();
-      if (launch?.didNotificationLaunchApp ?? false) {
-        final response = launch!.notificationResponse;
-        if (response != null) _onTap(response);
+      final hasActivity =
+          WidgetsBinding.instance.lifecycleState != AppLifecycleState.detached &&
+          WidgetsBinding.instance.lifecycleState != null;
+      if (hasActivity) {
+        await _routeLaunchTap();
+      } else {
+        // Booted headless (WorkManager or audio_service started main() with
+        // no Activity), so there is no launch intent to read yet. The tap
+        // that later opens the app attaches a new Activity to this running
+        // engine, and the plugin neither reports that intent through
+        // onDidReceiveNotificationResponse nor re-reads it — read it once
+        // the app first comes to the front, or the tap lands on Home
+        // instead of Gallery.
+        var routed = false;
+        late final AppLifecycleListener listener;
+        void routeOnce() {
+          if (routed) return;
+          routed = true;
+          listener.dispose();
+          unawaited(_routeLaunchTap());
+        }
+
+        listener = AppLifecycleListener(onResume: routeOnce);
+        // Resumed between the check above and the listener.
+        if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
+          routeOnce();
+        }
       }
 
       await _plugin
@@ -73,6 +98,18 @@ class LocalNotifications {
       _ready = true;
     } catch (error) {
       debugPrint('LocalNotifications.init failed: $error');
+    }
+  }
+
+  static Future<void> _routeLaunchTap() async {
+    try {
+      final launch = await _plugin.getNotificationAppLaunchDetails();
+      if (launch?.didNotificationLaunchApp ?? false) {
+        final response = launch!.notificationResponse;
+        if (response != null) _onTap(response);
+      }
+    } catch (error) {
+      debugPrint('LocalNotifications launch details failed: $error');
     }
   }
 

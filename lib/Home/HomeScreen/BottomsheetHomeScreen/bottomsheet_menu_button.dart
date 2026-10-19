@@ -1,231 +1,350 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:photo_manager/photo_manager.dart';
 import 'package:provider/provider.dart';
+
 import '../../../NotifyListeners/LanguageProvider/home_strings.dart';
 import '../../../NotifyListeners/LanguageProvider/language_provider.dart';
+import '../../../Utils/app_palette.dart';
 import '../../../VideoPLayer/VideoList/video_list.dart';
+import '../../../ads/ads_manager.dart';
 import '../DialogHomeScreen/FolderInfoDialog/folder_info_dialog.dart';
+import '../folder_style.dart';
+import '../hidden_folders.dart';
 
-
+/// The ⋮ menu of a video folder: open, info, copy path, hide / show, delete.
 class FolderBottomSheet {
+  FolderBottomSheet._();
+
+  /// [location] and [date] may be '—' when unknown. [onChanged] runs after
+  /// the folder's videos were deleted, so the caller can reload its list.
   static void show(
-      BuildContext context, {
-        required String folderName,
-        required AssetPathEntity videos,
-        required String formattedSize,
-        required String location,
-        required String date,
-      }) {
+    BuildContext context, {
+    required String folderName,
+    required AssetPathEntity videos,
+    required String formattedSize,
+    required String location,
+    required String date,
+    VoidCallback? onChanged,
+  }) {
     final lang = context.read<LocaleProvider>().locale.languageCode;
+    String t(String key) => HomeStrings.t(lang, key);
+    final style = FolderStyle.of(
+        videos.name.trim().isEmpty ? 'sd card' : videos.name);
+    final hidden = HiddenFolders.isHidden(videos.id);
+    final hasPath = location.trim().isNotEmpty && location != '—';
+
     showModalBottomSheet<void>(
       context: context,
-      isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(30.0)),
-      ),
-      sheetAnimationStyle: const AnimationStyle(
-        duration: Duration(milliseconds: 700),
-        reverseDuration: Duration(milliseconds: 500),
-      ),
-      builder: (BuildContext context) {
+      isScrollControlled: true,
+      builder: (sheetContext) {
+        void close() => Navigator.pop(sheetContext);
+
         return Container(
-          padding: const EdgeInsets.all(16.0),
-          decoration: const BoxDecoration(
-            color: Color(0xFFF5F5F5),
-            borderRadius: BorderRadius.vertical(top: Radius.circular(30.0)),
-            boxShadow: [
-              BoxShadow(color: Colors.black12, blurRadius: 15, spreadRadius: 5),
-            ],
+          decoration: BoxDecoration(
+            color: AppPalette.card,
+            borderRadius:
+                const BorderRadius.vertical(top: Radius.circular(24)),
           ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              // --- Header ---
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Row(
+          child: SafeArea(
+            top: false,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                // Drag handle.
+                Container(
+                  margin: const EdgeInsets.only(top: 10, bottom: 14),
+                  width: 40,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: AppPalette.border,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+
+                // Folder header.
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(18, 0, 18, 14),
+                  child: Row(
                     children: [
                       Container(
-                        padding: EdgeInsets.all(2.sp),
+                        width: 52,
+                        height: 52,
                         decoration: BoxDecoration(
-                          color: Colors.white,
-                          borderRadius: BorderRadius.circular(5),
-                          border: Border.all(color: Colors.blue),
-                          boxShadow: const [
-                            BoxShadow(
-                              color: Colors.black12,
-                              blurRadius: 4,
-                              offset: Offset(0, 2),
+                          color: style.color.withValues(alpha: 0.13),
+                          borderRadius: BorderRadius.circular(15),
+                        ),
+                        child: Icon(style.icon, color: style.color, size: 27),
+                      ),
+                      const SizedBox(width: 14),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              folderName,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontFamily: 'Poppins',
+                                fontSize: 17,
+                                fontWeight: FontWeight.w700,
+                                color: AppPalette.textH,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            FutureBuilder<int>(
+                              future: videos.assetCountAsync,
+                              builder: (_, snap) {
+                                final parts = <String>[
+                                  if (snap.hasData)
+                                    HomeStrings.t(
+                                            lang,
+                                            snap.data == 1
+                                                ? 'home_videos_count_one'
+                                                : 'home_videos_count')
+                                        .replaceAll('{n}', '${snap.data}'),
+                                  if (formattedSize != '—') formattedSize,
+                                ];
+                                return Text(
+                                  parts.join(' · '),
+                                  style: TextStyle(
+                                    fontFamily: 'Poppins',
+                                    fontSize: 12.5,
+                                    color: AppPalette.textS,
+                                  ),
+                                );
+                              },
                             ),
                           ],
                         ),
-                        child: SizedBox(
-                          height: 25.sp,
-                          width: 25.sp,
-                          child: Image.asset('assets/appblue.png'),
-                        ),
                       ),
-                      SizedBox(width: 8.w),
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'Vidnexa Player',
-                            style: (TextStyle(
-                                color: Colors.blue,
-                                fontSize: 16.sp,
-                                fontWeight: FontWeight.bold,
-                              )).copyWith(fontFamily: 'Poppins'),
-                          ),
-                          Text(
-                            '($folderName)',
-                            style: (TextStyle(
-                                color: Colors.purple,
-                                fontSize: 10.sp,
-                                fontWeight: FontWeight.w600,
-                              )).copyWith(fontFamily: 'Poppins'),
-                          ),
-                        ],
+                      IconButton(
+                        onPressed: close,
+                        icon: Icon(Icons.close_rounded,
+                            color: AppPalette.textS),
                       ),
                     ],
                   ),
-                  IconButton(
-                    icon: Icon(Icons.close_outlined, color: Colors.blue, size: 25.sp),
-                    onPressed: () => Navigator.pop(context),
-                  ),
-                ],
-              ),
-              SizedBox(height: 16.h),
-
-              // --- Divider ---
-              Container(
-                height: 4,
-                margin: const EdgeInsets.only(bottom: 16.0),
-                decoration: BoxDecoration(
-                  color: Colors.blue.withValues(alpha:0.2),
-                  borderRadius: BorderRadius.circular(8.0),
                 ),
-              ),
+                Divider(height: 1, color: AppPalette.border),
+                const SizedBox(height: 6),
 
-              // --- Grid Options ---
-              GridView.count(
-                crossAxisCount: 4,
-                shrinkWrap: true,
-                physics: const NeverScrollableScrollPhysics(),
-                crossAxisSpacing: 12,
-                mainAxisSpacing: 12,
-                childAspectRatio: 1,
-                children: [
-                  _buildOptionCard(
-                    context,
-                    Icons.folder,
-                    HomeStrings.t(lang, 'home_menu_open'),
-                    Colors.blue,
-                    onTap: () {
-                      Navigator.pop(context);
-                      Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          settings: const RouteSettings(name: 'VideoFolderScreen'),
-                          builder: (context) => VideoFolderScreen(
-                            folderName: folderName,
-                            videos: videos,
-                          ),
+                _Action(
+                  icon: Icons.play_circle_outline_rounded,
+                  color: const Color(0xFF2563EB),
+                  label: t('home_menu_open'),
+                  onTap: () {
+                    close();
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        settings:
+                            const RouteSettings(name: 'VideoFolderScreen'),
+                        builder: (_) => VideoFolderScreen(
+                          folderName: folderName,
+                          videos: videos,
                         ),
-                      );
+                      ),
+                    );
+                  },
+                ),
+                _Action(
+                  icon: Icons.info_outline_rounded,
+                  color: const Color(0xFF0891B2),
+                  label: t('home_menu_info'),
+                  onTap: () {
+                    close();
+                    FolderInfoDialog.show(
+                      context,
+                      folderName: folderName,
+                      size: formattedSize,
+                      location: location,
+                      modifiedDate: date,
+                      videos: videos,
+                    );
+                  },
+                ),
+                if (hasPath)
+                  _Action(
+                    icon: Icons.copy_rounded,
+                    color: const Color(0xFF7C3AED),
+                    label: t('home_menu_copy'),
+                    onTap: () async {
+                      close();
+                      await Clipboard.setData(ClipboardData(text: location));
+                      if (!context.mounted) return;
+                      _toast(context, t('home_menu_path_copied'));
                     },
                   ),
-                  _buildOptionCard(
-                    context,
-                    Icons.delete,
-                    HomeStrings.t(lang, 'home_menu_delete'),
-                    Theme.of(context).colorScheme.error,
-                    onTap: () {
-                      Navigator.pop(context);
-                      // handle delete here
-                    },
-                  ),
-                  _buildOptionCard(
-                    context,
-                    Icons.info_outline,
-                    HomeStrings.t(lang, 'home_menu_info'),
-                    Theme.of(context).colorScheme.secondary,
-                    onTap: () {
-                      Navigator.pop(context);
-                      FolderInfoDialog.show(
-                        context,
-                        folderName: folderName,
-                        size: formattedSize,
-                        location: location,
-                        modifiedDate: date,
-                        videos: videos,
-                      );
-                    },
-                  ),
-                  _buildOptionCard(
-                    context,
-                    Icons.copy,
-                    HomeStrings.t(lang, 'home_menu_copy'),
-                    Theme.of(context).colorScheme.secondary,
-                    onTap: () {},
-                  ),
-                  _buildOptionCard(
-                    context,
-                    Icons.visibility_off,
-                    HomeStrings.t(lang, 'home_menu_hide'),
-                    Theme.of(context).colorScheme.secondary,
-                    onTap: () {},
-                  ),
-                ],
-              ),
-              SizedBox(height: 24.h),
-            ],
+                _Action(
+                  icon: hidden
+                      ? Icons.visibility_rounded
+                      : Icons.visibility_off_rounded,
+                  color: const Color(0xFFD97706),
+                  label: t(hidden ? 'home_menu_unhide' : 'home_menu_hide'),
+                  onTap: () async {
+                    close();
+                    if (hidden) {
+                      await HiddenFolders.unhide(videos.id);
+                    } else {
+                      await HiddenFolders.hide(videos.id);
+                    }
+                    if (!context.mounted) return;
+                    _toast(
+                      context,
+                      t(hidden
+                          ? 'home_menu_unhidden_done'
+                          : 'home_menu_hidden_done'),
+                    );
+                  },
+                ),
+                _Action(
+                  icon: Icons.delete_outline_rounded,
+                  color: const Color(0xFFDC2626),
+                  label: t('home_menu_delete'),
+                  destructive: true,
+                  onTap: () {
+                    close();
+                    _confirmDelete(context, lang, folderName, videos,
+                        onChanged);
+                  },
+                ),
+                const SizedBox(height: 10),
+              ],
+            ),
           ),
         );
       },
     );
   }
 
-  static Widget _buildOptionCard(
-      BuildContext context,
-      IconData icon,
-      String label,
-      Color color, {
-        required Function() onTap,
-      }) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.all(5),
-        decoration: BoxDecoration(
-          color: color.withValues(alpha:0.1),
-          borderRadius: BorderRadius.circular(20),
+  static void _toast(BuildContext context, String message) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  /// Asks first, then deletes every video in the folder in one batch — on
+  /// Android 11+ the system adds its own consent dialog to that call, which
+  /// the app cannot skip.
+  static Future<void> _confirmDelete(
+    BuildContext context,
+    String lang,
+    String folderName,
+    AssetPathEntity album,
+    VoidCallback? onChanged,
+  ) async {
+    String t(String key) => HomeStrings.t(lang, key);
+    final count = await album.assetCountAsync;
+    if (!context.mounted || count == 0) return;
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: AppPalette.card,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        icon: const Icon(Icons.delete_outline_rounded,
+            color: Color(0xFFDC2626), size: 32),
+        title: Text(
+          t('home_menu_delete_title'),
+          style: TextStyle(
+            fontFamily: 'Poppins',
+            fontWeight: FontWeight.w700,
+            color: AppPalette.textH,
+          ),
         ),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
+        content: Text(
+          t('home_menu_delete_body')
+              .replaceAll('{n}', '$count')
+              .replaceAll('{name}', folderName),
+          style: TextStyle(fontFamily: 'Poppins', color: AppPalette.textB),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: Text(t('home_menu_cancel')),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: const Color(0xFFDC2626),
+            ),
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: Text(t('home_menu_delete')),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !context.mounted) return;
+
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final assets = await album.getAssetListRange(start: 0, end: count);
+      AdsManager.skipNextAppOpen();
+      final deleted = await PhotoManager.editor
+          .deleteWithIds(assets.map((a) => a.id).toList());
+      // Declining the system dialog returns nothing deleted — not an error.
+      if (deleted.isEmpty) return;
+      messenger.showSnackBar(SnackBar(
+        content: Text(
+            t('home_menu_deleted').replaceAll('{n}', '${deleted.length}')),
+      ));
+      onChanged?.call();
+    } catch (e) {
+      debugPrint('Folder delete failed: $e');
+      messenger.showSnackBar(
+          SnackBar(content: Text(t('home_menu_delete_failed'))));
+    }
+  }
+}
+
+class _Action extends StatelessWidget {
+  const _Action({
+    required this.icon,
+    required this.color,
+    required this.label,
+    required this.onTap,
+    this.destructive = false,
+  });
+
+  final IconData icon;
+  final Color color;
+  final String label;
+  final VoidCallback onTap;
+  final bool destructive;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 11),
+        child: Row(
           children: [
             Container(
-              padding: EdgeInsets.all(5.sp),
+              width: 40,
+              height: 40,
               decoration: BoxDecoration(
-                color: Colors.transparent,
-                borderRadius: BorderRadius.circular(5),
+                color: color.withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(12),
               ),
-              child: Icon(icon, color: color, size: 22.sp),
+              child: Icon(icon, color: color, size: 22),
             ),
-            SizedBox(height: 6.h),
-            Text(
-              label,
-              style: (TextStyle(
-                  color: color,
-                  fontSize: 13.sp,
-                  fontWeight: FontWeight.w600,
-                )).copyWith(fontFamily: 'OpenSans'),
-              textAlign: TextAlign.center,
+            const SizedBox(width: 14),
+            Expanded(
+              child: Text(
+                label,
+                style: TextStyle(
+                  fontFamily: 'Poppins',
+                  fontSize: 15,
+                  fontWeight: FontWeight.w500,
+                  color: destructive ? color : AppPalette.textH,
+                ),
+              ),
             ),
+            Icon(Icons.chevron_right_rounded,
+                color: AppPalette.textS, size: 20),
           ],
         ),
       ),

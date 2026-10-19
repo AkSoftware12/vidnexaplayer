@@ -101,6 +101,30 @@ class BackgroundAudioHandler extends BaseAudioHandler
     queue.add(q);
   }
 
+  /// Moves one track within the live queue (drag-to-reorder), keeping the
+  /// media-session queue and the player's sources in step.
+  Future<void> moveTrack(int from, int to) async {
+    final q = List<MediaItem>.from(queue.value);
+    if (from < 0 || from >= q.length || to < 0 || to >= q.length) return;
+    if (from == to) return;
+    await _player.moveAudioSource(from, to);
+    q.insert(to, q.removeAt(from));
+    queue.add(q);
+  }
+
+  /// Drops every track except [index], which keeps playing — "Clear" on the
+  /// queue screen.
+  Future<void> keepOnly(int index) async {
+    final q = queue.value;
+    if (index < 0 || index >= q.length) return;
+    final keep = q[index];
+    if (index + 1 < q.length) {
+      await _player.removeAudioSourceRange(index + 1, q.length);
+    }
+    if (index > 0) await _player.removeAudioSourceRange(0, index);
+    queue.add([keep]);
+  }
+
   // ---------------- Sleep Timer ----------------
   Future<void> setSleepTimer(Duration? duration) async {
     await cancelSleepTimer();

@@ -1,15 +1,15 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter_screenutil/flutter_screenutil.dart';
-import 'package:flutter_svg/svg.dart';
 import 'package:provider/provider.dart';
 import 'package:videoplayer/Analytics/onboarding_analytics.dart';
-import 'package:videoplayer/HexColorCode/HexColor.dart';
 import 'package:videoplayer/OnboardScreen/size_config.dart';
-import 'package:videoplayer/Utils/color.dart';
 import 'package:animate_do/animate_do.dart';
+
 import '../NotifyListeners/LanguageProvider/language_provider.dart';
 import '../NotifyListeners/LanguageProvider/profile_strings.dart';
 import '../Permission/permission_page.dart';
+import '../ads/ads_manager.dart';
+import '../Utils/brand_backdrop.dart';
 import 'onboarding_contents.dart';
 
 class OnboardingScreen extends StatefulWidget {
@@ -27,11 +27,18 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
   /// dikhne chahiye, isliye yaad rakhna padta hai.
   bool _skippedAhead = false;
 
-  final List<Color> colors = [
-    HexColor('#081740'),
-    HexColor('#081740'),
-    HexColor('#081740'),
-  ];
+  // Same palette as the splash, so the two screens read as one flow.
+  static const Color _bg = Color(0xFF081740);
+  static const Color _purple = Color(0xFF4E14D1);
+  static const Color _purpleLight = Color(0xFF8B5CF6);
+  static const Color _blue = Color(0xFF3B82F6);
+  static const LinearGradient _accent = LinearGradient(
+    colors: [_purple, _blue],
+    begin: Alignment.centerLeft,
+    end: Alignment.centerRight,
+  );
+
+  bool get _isLast => _currentPage + 1 == contents.length;
 
   @override
   void initState() {
@@ -51,20 +58,29 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     super.dispose();
   }
 
-  AnimatedContainer _buildDots({int? index}) {
-    return AnimatedContainer(
-      duration: const Duration(milliseconds: 200),
-      decoration: BoxDecoration(
-        borderRadius: const BorderRadius.all(Radius.circular(50)),
-        color:
-            _currentPage == index
-                ? ColorSelect.maineColor
-                : const Color(0xFFBDBDBD),
+  void _skip() {
+    // jumpToPage se pehle, warna onPageChanged _currentPage ko aakhri slide
+    // bana deta hai aur asli drop-off point kho jaata hai.
+    OnboardingAnalytics.skipped(_currentPage);
+    _skippedAhead = true;
+    _controller.jumpToPage(contents.length - 1);
+  }
+
+  void _next() {
+    if (!_isLast) {
+      _controller.nextPage(
+        duration: const Duration(milliseconds: 300),
+        curve: Curves.easeOutCubic,
+      );
+      return;
+    }
+    OnboardingAnalytics.completed(skipped: _skippedAhead);
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (context) => const PermissionPage(),
+        settings: const RouteSettings(name: 'PermissionScreen'),
       ),
-      margin: const EdgeInsets.only(right: 5),
-      height: 10,
-      curve: Curves.easeIn,
-      width: _currentPage == index ? 40 : 10,
     );
   }
 
@@ -74,335 +90,357 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     final lang = context.watch<LocaleProvider>().locale.languageCode;
     String t(String key) => ProfileStrings.t(lang, key);
 
-    return Scaffold(
-      // Clamped: `colors` and the onboarding page count are two separate
-      // lists that happen to both be length 3 today — nothing keeps them in
-      // sync, so indexing past either end would throw a RangeError.
-      backgroundColor: colors[_currentPage.clamp(0, colors.length - 1)],
-      body: Column(
-        children: [
-          SizedBox(height: 20.sp),
-          Container(
-            color: HexColor('#081740'),
-            child: Padding(
-              padding: EdgeInsets.all(10.sp),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+    // Light status-bar icons: the default dark ones vanish on this background.
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: SystemUiOverlayStyle.light,
+      child: Scaffold(
+        backgroundColor: _bg,
+        body: Stack(
+          children: [
+            const Positioned.fill(child: BrandBackdrop()),
+            SafeArea(
+              bottom: false,
+              child: Column(
                 children: [
-                  Text(
-                    t('onboard_all_features'),
-                    style: TextStyle(fontFamily: 'Poppins', fontSize: 15.sp,
-                      fontWeight: FontWeight.w700,
-                      color: Colors.white,
-                      letterSpacing: 1.2,
-                    ),
-                  ),
-                  Padding(
-                    padding: EdgeInsets.all(8.sp),
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(10.r),
-                      onTap: () {
-                        // jumpToPage se pehle, warna onPageChanged
-                        // _currentPage ko aakhri slide bana deta hai aur asli
-                        // drop-off point kho jaata hai.
-                        OnboardingAnalytics.skipped(_currentPage);
-                        _skippedAhead = true;
-                        _controller.jumpToPage(contents.length - 1);
+                  _header(t),
+
+                  // Pages
+                  Expanded(
+                    child: PageView.builder(
+                      physics: const BouncingScrollPhysics(),
+                      controller: _controller,
+                      onPageChanged: (value) {
+                        setState(() => _currentPage = value);
+                        OnboardingAnalytics.stepViewed(value, contents.length);
                       },
-                      child: Container(
-                        padding: EdgeInsets.symmetric(
-                          horizontal: 10.w,
-                          vertical: 3.h,
-                        ),
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(10.r),
-                          border: Border.all(
-                            color: Colors.blue.shade200,
-                            width: 1,
-                          ),
-                        ),
-                        child: Text(
-                          t('onboard_skip'),
-                          style: TextStyle(fontFamily: 'OpenSans', fontSize: 12.sp,
-                            fontWeight: FontWeight.w600,
-                            color: Colors.white,
-                          ),
-                        ),
-                      ),
+                      itemCount: contents.length,
+                      itemBuilder: (context, i) => _page(contents[i], t),
                     ),
-                  )
-                ],
-              ),
-            ),
-          ),
-
-
-          // Onboarding Pages
-          Expanded(
-            flex: 8,
-            child: PageView.builder(
-              physics: const BouncingScrollPhysics(),
-              controller: _controller,
-              onPageChanged: (value) {
-                setState(() => _currentPage = value);
-                OnboardingAnalytics.stepViewed(value, contents.length);
-              },
-              itemCount: contents.length,
-              itemBuilder: (context, i) {
-                final content = contents[i];
-                return SingleChildScrollView(
-                  padding: EdgeInsets.all(5.sp),
-                  child: Column(
-                    children: [
-                      FadeInDown(
-                        duration: const Duration(milliseconds: 800),
-                        child: Container(
-                          height: 180.sp,
-                          decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(20.sp),
-                            boxShadow: [
-                              BoxShadow(
-                                color: Colors.black.withValues(alpha:0.1),
-                                blurRadius: 10,
-                                offset: const Offset(0, 4),
-                              ),
-                            ],
-                          ),
-                          child: ClipRRect(
-                            borderRadius: BorderRadius.circular(20.sp),
-                            child: Image.asset(content.image,),
-                          ),
-                        ),
-                      ),
-                      SizedBox(height: 10.sp),
-                      Center(
-                        child: Padding(
-                          padding: EdgeInsets.all(0.sp),
-                          child: Container(
-                            margin: EdgeInsets.zero,
-                            decoration: BoxDecoration(
-                              gradient: const LinearGradient(
-                                colors: [Colors.blue, Colors.blue],
-                              ),
-                              borderRadius: BorderRadius.circular(5),
-                              boxShadow: const [
-                                BoxShadow(
-                                  color: Colors.black26,
-                                  blurRadius: 10,
-                                  offset: Offset(4, 4),
-                                ),
-                              ],
-                            ),
-                            padding: EdgeInsets.all(3.sp),
-                            child: Row(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                Icon(
-                                  Icons.safety_check_rounded,
-                                  color: Colors.white,
-                                  size: 13.sp,
-                                ),
-                                SizedBox(width: 2.sp),
-                                Text(
-                                  t('onboard_data_safe'),
-                                  style: TextStyle(
-                                    fontSize: 10.sp,
-                                    fontWeight: FontWeight.w600,
-                                    color: Colors.white,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ),
-                      SizedBox(height: 10.sp),
-
-                      // Features List
-                      ...List.generate(content.list.length, (index) {
-                        final feature = content.list[index];
-                        return FadeInUp(
-                          duration: Duration(milliseconds: 300 + (index * 100)),
-                          child: Card(
-                            elevation: 0,
-                            color: Colors.transparent,
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(15.sp),
-                            ),
-                            margin: EdgeInsets.symmetric(vertical: 5.sp),
-                            child: Padding(
-                              padding: EdgeInsets.all(3.sp),
-                              child: Row(
-                                children: [
-                                  Container(
-                                    padding: EdgeInsets.all(5.sp),
-                                    decoration: BoxDecoration(
-                                      color: Colors.grey.shade100,
-                                      borderRadius: BorderRadius.circular(8.sp),
-                                    ),
-                                    child: Icon(
-                                      feature.icon,
-                                      color: HexColor('#7209B7'),
-                                      size: 20.sp,
-                                    ),
-                                  ),
-                                  SizedBox(width: 16.sp),
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        Text(
-                                          feature.title,
-                                          style: TextStyle(fontFamily: 'Poppins', fontSize: 13.sp,
-                                            fontWeight: FontWeight.w500,
-                                            color: Colors.white,
-                                          ),
-                                        ),
-                                        SizedBox(height: 4.sp),
-                                        Text(
-                                          feature.description,
-                                          style: TextStyle(fontFamily: 'Poppins', fontSize: 10.sp,
-                                            fontWeight: FontWeight.w300,
-                                            color: Colors.grey.shade100,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        );
-                      }),
-                    ],
                   ),
-                );
-              },
-            ),
-          ),
 
-          // Bottom Navigation
-          Expanded(
-            flex: 1,
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                // Page indicator. `_buildDots` existed but was never rendered,
-                // so there was no "which page am I on" cue at all.
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: List.generate(
-                    contents.length,
-                    (i) => _buildDots(index: i),
+                  // Dots and the Next / Get Started button. Sized to its
+                  // content rather than a flex share: with the ad below, a
+                  // fixed fraction of the screen no longer fits them.
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: List.generate(contents.length, _dot),
+                        ),
+                        const SizedBox(height: 16),
+                        _nextButton(t),
+                      ],
+                    ),
                   ),
-                ),
 
-                _currentPage + 1 == contents.length
-                    ? Padding(
-                      padding: EdgeInsets.all(10.sp),
+                  // Native ad below the Next button. A banner used to sit flush
+                  // under it, and Next is tapped several times in a row — the
+                  // accidental-click placement AdMob acts against — so this one
+                  // keeps a clear 24dp gap from the button.
+                  //
+                  // One ad for all the pages. It used to be keyed by page, so
+                  // every swipe disposed the ad and requested a new one, and a
+                  // quick swipe threw ads away before they counted as shown.
+                  // The fixed height keeps the button still while the ad
+                  // loads, or if none comes: a button that jumps under the
+                  // finger is how accidental clicks happen.
+                  if (Ads.config.adsAllowed)
+                    const SafeArea(
+                      top: false,
                       child: SizedBox(
-                        width: double.infinity,
-                        height: 40.sp,
-                        child: TextButton(
-                          onPressed: () {
-                            OnboardingAnalytics.completed(
-                              skipped: _skippedAhead,
-                            );
-                            Navigator.push(
-                              context,
-                              MaterialPageRoute(
-                                builder: (context) => const PermissionPage(),
-                                settings: const RouteSettings(name: 'PermissionScreen'),
-
-                              ),
-                            );
-                          },
-                          style: TextButton.styleFrom(
-                            backgroundColor: HexColor('#008000'),
-                            padding: EdgeInsets.symmetric(
-                              horizontal: 10.w,
-                              vertical: 5.h,
-                            ),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(20.sp),
-                              side: const BorderSide(
-                                color: Colors.white,
-                                width: 1,
-                              ),
-                            ),
-                          ),
-                          child: Text(
-                            t('onboard_get_started'),
-                            style: TextStyle(fontFamily: 'OpenSans', fontSize: 15.sp,
-                              fontWeight: FontWeight.w700,
-                              color: Colors.white,
-                              letterSpacing: 1.0,
-                            ),
+                        height: 24 + 120 + 4,
+                        child: Align(
+                          alignment: Alignment.topCenter,
+                          child: HybridAdSlot(
+                            templateType: TemplateType.small,
+                            sequence: [AdKind.native],
+                            padding: EdgeInsets.only(top: 24, bottom: 4),
                           ),
                         ),
                       ),
                     )
-                    : Padding(
-                      padding: EdgeInsets.all(10.sp),
-                      child: SizedBox(
-                        width: double.infinity,
-                        height: 40.sp,
-                        child: TextButton(
-                          onPressed: () {
-                            _controller.nextPage(
-                              duration: const Duration(milliseconds: 200),
-                              curve: Curves.easeIn,
-                            );
-                          },
-                          style: TextButton.styleFrom(
-                            backgroundColor: HexColor('#008000'),
-                            padding: EdgeInsets.symmetric(
-                              horizontal: 10.w,
-                              vertical: 5.h,
-                            ),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(20.sp),
-                              side: const BorderSide(
-                                color: Colors.white,
-                                width: 1,
-                              ),
-                            ),
-                          ),
-                          child: Row(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              SvgPicture.asset(
-                                'assets/svgviewer-output.svg',
-                                colorFilter: const ColorFilter.mode(
-                                  Colors.white,
-                                  BlendMode.srcIn,
-                                ),
-                                width: 25.sp,
-                                height: 25.sp,
-                              ),
-                              SizedBox(width: 5.sp),
-                              Text(
-                                t('onboard_next'),
-                                style: TextStyle(fontFamily: 'OpenSans', fontSize: 15.sp,
-                                  fontWeight: FontWeight.w700,
-                                  color: Colors.white,
-                                  letterSpacing: 1.0,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
+                  else
+                    const SafeArea(top: false, child: SizedBox(height: 20)),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _header(String Function(String) t) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 12, 16, 8),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  t('onboard_all_features'),
+                  style: const TextStyle(
+                    fontFamily: 'Poppins',
+                    fontSize: 22,
+                    fontWeight: FontWeight.w700,
+                    color: Colors.white,
+                    height: 1.2,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  '${_currentPage + 1} / ${contents.length}',
+                  style: TextStyle(
+                    fontFamily: 'Poppins',
+                    fontSize: 12,
+                    fontWeight: FontWeight.w500,
+                    color: Colors.white.withValues(alpha: 0.5),
+                    letterSpacing: 1,
+                  ),
+                ),
               ],
             ),
           ),
-          // No banner on onboarding. It sat flush under the Next button,
-          // which people tap several times in a row — the accidental-click
-          // placement AdMob acts against.
+          // Hidden on the last page, where there is nothing left to skip.
+          AnimatedOpacity(
+            opacity: _isLast ? 0 : 1,
+            duration: const Duration(milliseconds: 200),
+            child: IgnorePointer(
+              ignoring: _isLast,
+              child: Material(
+                color: Colors.white.withValues(alpha: 0.08),
+                shape: StadiumBorder(
+                  side: BorderSide(color: Colors.white.withValues(alpha: 0.2)),
+                ),
+                child: InkWell(
+                  customBorder: const StadiumBorder(),
+                  onTap: _skip,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 18,
+                      vertical: 8,
+                    ),
+                    child: Text(
+                      t('onboard_skip'),
+                      style: const TextStyle(
+                        fontFamily: 'Poppins',
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
         ],
+      ),
+    );
+  }
+
+  Widget _page(OnboardingContents content, String Function(String) t) {
+    return SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(20, 8, 20, 8),
+      child: Column(
+        children: [
+          // Hero image, whole (the artwork carries its own title, so no
+          // cropping), with a soft purple glow.
+          FadeInDown(
+            duration: const Duration(milliseconds: 600),
+            child: Center(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(20),
+                  boxShadow: [
+                    BoxShadow(
+                      color: _purple.withValues(alpha: 0.45),
+                      blurRadius: 30,
+                      offset: const Offset(0, 10),
+                    ),
+                  ],
+                ),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(20),
+                  child: Image.asset(content.image, height: 165),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 14),
+
+          // "Your files stay on your phone." as a compact pill.
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+            decoration: BoxDecoration(
+              color: const Color(0xFF22C55E).withValues(alpha: 0.12),
+              borderRadius: BorderRadius.circular(30),
+              border: Border.all(
+                color: const Color(0xFF22C55E).withValues(alpha: 0.35),
+              ),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(
+                  Icons.verified_user_rounded,
+                  size: 15,
+                  color: Color(0xFF4ADE80),
+                ),
+                const SizedBox(width: 6),
+                Flexible(
+                  child: Text(
+                    t('onboard_data_safe'),
+                    style: const TextStyle(
+                      fontFamily: 'Poppins',
+                      fontSize: 12,
+                      fontWeight: FontWeight.w500,
+                      color: Color(0xFFBBF7D0),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 14),
+
+          // Feature cards.
+          ...List.generate(content.list.length, (index) {
+            final feature = content.list[index];
+            return FadeInUp(
+              duration: Duration(milliseconds: 300 + (index * 90)),
+              child: Container(
+                margin: const EdgeInsets.only(bottom: 8),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 9,
+                ),
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.06),
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(
+                    color: Colors.white.withValues(alpha: 0.08),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 38,
+                      height: 38,
+                      decoration: BoxDecoration(
+                        gradient: const LinearGradient(
+                          colors: [_purple, _purpleLight],
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                        ),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Icon(feature.icon, color: Colors.white, size: 20),
+                    ),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            feature.title,
+                            style: const TextStyle(
+                              fontFamily: 'Poppins',
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w600,
+                              color: Colors.white,
+                            ),
+                          ),
+                          const SizedBox(height: 1),
+                          Text(
+                            feature.description,
+                            style: TextStyle(
+                              fontFamily: 'Poppins',
+                              fontSize: 11.5,
+                              height: 1.3,
+                              color: Colors.white.withValues(alpha: 0.6),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          }),
+        ],
+      ),
+    );
+  }
+
+  Widget _dot(int index) {
+    final active = _currentPage == index;
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 250),
+      curve: Curves.easeOut,
+      margin: const EdgeInsets.symmetric(horizontal: 3),
+      height: 8,
+      width: active ? 28 : 8,
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(8),
+        gradient: active ? _accent : null,
+        color: active ? null : Colors.white.withValues(alpha: 0.25),
+      ),
+    );
+  }
+
+  Widget _nextButton(String Function(String) t) {
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        gradient: _accent,
+        borderRadius: BorderRadius.circular(16),
+        boxShadow: [
+          BoxShadow(
+            color: _purple.withValues(alpha: 0.45),
+            blurRadius: 18,
+            offset: const Offset(0, 6),
+          ),
+        ],
+      ),
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(16),
+          onTap: _next,
+          child: SizedBox(
+            height: 54,
+            width: double.infinity,
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Text(
+                  _isLast ? t('onboard_get_started') : t('onboard_next'),
+                  style: const TextStyle(
+                    fontFamily: 'Poppins',
+                    fontSize: 16,
+                    fontWeight: FontWeight.w600,
+                    color: Colors.white,
+                    letterSpacing: 0.5,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Icon(
+                  _isLast
+                      ? Icons.check_circle_rounded
+                      : Icons.arrow_forward_rounded,
+                  color: Colors.white,
+                  size: 20,
+                ),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }

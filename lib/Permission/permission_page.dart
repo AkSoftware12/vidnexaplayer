@@ -1,12 +1,9 @@
 import 'dart:io';
 
-import 'package:animate_do/animate_do.dart';
 import 'package:device_info_plus/device_info_plus.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:lottie/lottie.dart';
-import 'package:videoplayer/HexColorCode/HexColor.dart';
-import 'package:videoplayer/Utils/color.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -15,6 +12,7 @@ import '../Home/HomeBottomnavigation/home_bottomNavigation.dart';
 import '../NotifyListeners/LanguageProvider/language_provider.dart';
 import '../NotifyListeners/LanguageProvider/profile_strings.dart';
 import 'package:videoplayer/ads/ads_manager.dart';
+import 'package:videoplayer/Utils/brand_backdrop.dart';
 
 class PermissionPage extends StatefulWidget {
   const PermissionPage({super.key});
@@ -184,160 +182,167 @@ class _PermissionPageState extends State<PermissionPage> with TickerProviderStat
   Widget build(BuildContext context) {
     final lang = context.watch<LocaleProvider>().locale.languageCode;
     String t(String key) => ProfileStrings.t(lang, key);
-    return Scaffold(
-      backgroundColor: HexColor('#081740'),
-      body: SingleChildScrollView(
-        child: FadeTransition(
-          opacity: _fadeAnimation,
-          child: SlideTransition(
-            position: _slideAnimation,
-            child: SafeArea(
-              child: Padding(
-                padding: EdgeInsets.symmetric(horizontal: 10.sp),
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
 
-                    FadeInDown(
-                      duration: const Duration(milliseconds: 800),
-                      child: Hero(
-                        tag: 'app_logo',
-                        child: Container(
-                          height: MediaQuery.of(context).size.height * 0.4,
-                          width: MediaQuery.of(context).size.width * 0.5,
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            boxShadow: [
-                              BoxShadow(
-                                color: Colors.black.withValues(alpha:0.2),
-                                blurRadius: 20.sp,
-                                offset: Offset(0, 1.sp),
+    // Light status-bar icons: the default dark ones vanish on this background.
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: SystemUiOverlayStyle.light,
+      child: Scaffold(
+        backgroundColor: BrandBackdrop.background,
+        // Native ad pinned to the bottom, as on onboarding. The buttons above
+        // end with a clear 24dp gap before it, and the fixed height stops
+        // them shifting while the ad loads. Nothing reserved for a premium
+        // user.
+        bottomNavigationBar: Ads.config.adsAllowed
+            ? const SafeArea(
+                top: false,
+                child: SizedBox(
+                  height: 120 + 8,
+                  child: Align(
+                    alignment: Alignment.topCenter,
+                    child: HybridAdSlot(
+                      templateType: TemplateType.small,
+                      sequence: [AdKind.native],
+                      padding: EdgeInsets.symmetric(vertical: 4),
+                    ),
+                  ),
+                ),
+              )
+            : null,
+        body: Stack(
+          children: [
+            const Positioned.fill(child: BrandBackdrop()),
+            SafeArea(
+              bottom: false,
+              child: FadeTransition(
+                opacity: _fadeAnimation,
+                child: SlideTransition(
+                  position: _slideAnimation,
+                  child: Column(
+                    children: [
+                      Expanded(
+                        child: SingleChildScrollView(
+                          padding: const EdgeInsets.fromLTRB(20, 12, 20, 8),
+                          child: Column(
+                            children: [
+                              _hero(),
+                              const SizedBox(height: 8),
+                              Text(
+                                t('perm_grant_permissions_title'),
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(
+                                  fontFamily: 'Poppins',
+                                  fontSize: 24,
+                                  fontWeight: FontWeight.w700,
+                                  color: Colors.white,
+                                ),
+                              ),
+                              const SizedBox(height: 8),
+                              Text(
+                                t('perm_grant_permissions_sub'),
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  fontFamily: 'Poppins',
+                                  fontSize: 13.5,
+                                  height: 1.45,
+                                  color: Colors.white.withValues(alpha: 0.65),
+                                ),
+                              ),
+                              const SizedBox(height: 22),
+                              _buildFeatureCard(
+                                iconPath: 'assets/video_camera.png',
+                                title: t('perm_all_video_formats_title'),
+                                subtitle: t('perm_all_video_formats_sub'),
+                              ),
+                              const SizedBox(height: 10),
+                              _buildFeatureCard(
+                                iconPath: 'assets/music_img.png',
+                                title: t('perm_music_photos_title'),
+                                subtitle: t('perm_music_photos_sub'),
                               ),
                             ],
                           ),
-
-                          child:Lottie.asset('assets/permisssion.json'),
-
                         ),
                       ),
 
-                    ),
-
-                    // Logo with subtle shadow
-                    // SizedBox(height: 40.sp),
-
-                    // Title
-                    Text(
-                      t('perm_grant_permissions_title'),
-                      textAlign: TextAlign.center,
-                      style: TextStyle(fontFamily: 'OpenSans', fontSize: 18.sp,
-                        fontWeight: FontWeight.w700,
-                        color: Colors.white,
-                        letterSpacing: 0.5,
-                      ),
-                    ),
-                    SizedBox(height: 2.sp),
-
-                    // Subtitle
-                    Text(
-                      t('perm_grant_permissions_sub'),
-                      textAlign: TextAlign.center,
-                      style: TextStyle(fontFamily: 'OpenSans', fontSize: 12.sp,
-                        fontWeight: FontWeight.w400,
-                        color: Colors.white70,
-                        height: 1.4,
-                      ),
-                    ),
-                    SizedBox(height: 20.sp),
-
-                    // Features section with cards
-                    _buildFeatureCard(
-                      iconPath: 'assets/video_camera.png',
-                      title: t('perm_all_video_formats_title'),
-                      subtitle: t('perm_all_video_formats_sub'),
-                    ),
-                    SizedBox(height: 10.sp),
-                    _buildFeatureCard(
-                      iconPath: 'assets/music_img.png',
-                      title: t('perm_music_photos_title'),
-                      subtitle: t('perm_music_photos_sub'),
-                    ),
-                    SizedBox(height: 50.sp),
-
-                    // Grant Permissions Button
-
-                    FadeInUp(
-                      duration: const Duration(milliseconds: 1500),
-                      child:  Padding(
-                        padding:  EdgeInsets.all(10.sp),
-                        child: SizedBox(
-                          width: double.infinity,
-                          height: 45.sp,
-
-                          child: TextButton(
-                            onPressed: _requesting ? null : requestPermissions,
-                            style: TextButton.styleFrom(
-                              backgroundColor: HexColor('#008000'),
-                              padding: EdgeInsets.symmetric(horizontal: 10.w, vertical: 5.h),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(60.sp),
-                                side: const BorderSide(color: Colors.white, width: 1),
+                      // Continue and Skip, pinned above the ad.
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            BrandButton(
+                              label: t('perm_grant_all_button'),
+                              icon: Icons.shield_rounded,
+                              busy: _requesting,
+                              onTap: requestPermissions,
+                            ),
+                            const SizedBox(height: 6),
+                            // Also marks onboarding as done — the old version
+                            // skipped straight to home without setting the
+                            // flag, so onboarding reappeared on every launch.
+                            TextButton(
+                              onPressed: _continueToApp,
+                              style: TextButton.styleFrom(
+                                foregroundColor:
+                                    Colors.white.withValues(alpha: 0.7),
+                              ),
+                              child: Text(
+                                t('perm_skip_for_now'),
+                                style: const TextStyle(
+                                  fontFamily: 'Poppins',
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w500,
+                                ),
                               ),
                             ),
-                            child: Row(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                if (_requesting)
-                                  SizedBox(
-                                    height: 17.sp,
-                                    width: 17.sp,
-                                    child: const CircularProgressIndicator(
-                                      strokeWidth: 2,
-                                      color: Colors.white,
-                                    ),
-                                  )
-                                else
-                                  Icon(Icons.security, size: 17.sp),
-                                SizedBox(width: 8.sp),
-                                Text(
-                                  t('perm_grant_all_button'),
-                                  style: TextStyle(fontFamily: 'OpenSans', fontSize: 15.sp,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
+                          ],
                         ),
                       ),
-                    ),
-
-
-
-                    SizedBox(height: 15.sp),
-
-                    // Not Now Option
-                    GestureDetector(
-                      // Also marks onboarding as done — the old version skipped
-                      // straight to home without setting the flag, so onboarding
-                      // reappeared on every launch.
-                      onTap: _continueToApp,
-                      child: Text(
-                        t('perm_skip_for_now'),
-                        style: TextStyle(fontFamily: 'OpenSans', fontSize: 13.sp,
-                          fontWeight: FontWeight.w500,
-                          color: ColorSelect.subtextColor,
-                          decoration: TextDecoration.underline,
-                        ),
-                      ),
-                    ),
-                    SizedBox(height: 50.sp),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             ),
-          ),
+          ],
         ),
+      ),
+    );
+  }
+
+  /// The lock animation on a soft purple glow.
+  Widget _hero() {
+    return SizedBox(
+      height: 220,
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          Container(
+            width: 210,
+            height: 210,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              gradient: RadialGradient(
+                colors: [
+                  BrandBackdrop.purple.withValues(alpha: 0.45),
+                  BrandBackdrop.purple.withValues(alpha: 0),
+                ],
+              ),
+            ),
+          ),
+          Container(
+            width: 150,
+            height: 150,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: Colors.white.withValues(alpha: 0.05),
+              border: Border.all(color: Colors.white.withValues(alpha: 0.1)),
+            ),
+          ),
+          SizedBox(
+            height: 130,
+            child: Lottie.asset('assets/permisssion.json'),
+          ),
+        ],
       ),
     );
   }
@@ -348,55 +353,54 @@ class _PermissionPageState extends State<PermissionPage> with TickerProviderStat
     required String subtitle,
   }) {
     return Container(
-      padding: EdgeInsets.all(8.sp),
+      padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: HexColor('#0A1A3F').withValues(alpha:0.8),
-        borderRadius: BorderRadius.circular(16.sp),
-        border: Border.all(color: Colors.white.withValues(alpha:0.1)),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha:0.2),
-            blurRadius: 10.sp,
-            offset: Offset(0, 4.sp),
-          ),
-        ],
+        color: Colors.white.withValues(alpha: 0.06),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
       ),
       child: Row(
         children: [
           Container(
-            padding: EdgeInsets.all(7.sp),
+            width: 42,
+            height: 42,
+            padding: const EdgeInsets.all(10),
             decoration: BoxDecoration(
-              color: ColorSelect.maineColor.withValues(alpha:0.2),
-              borderRadius: BorderRadius.circular(12.sp),
+              gradient: BrandBackdrop.tile,
+              borderRadius: BorderRadius.circular(12),
             ),
-            child: Image.asset(
-              iconPath,
-              height: 20.sp,
-              width: 20.sp,
-              color: Colors.white,
-            ),
+            child: Image.asset(iconPath, color: Colors.white),
           ),
-          SizedBox(width: 16.sp),
+          const SizedBox(width: 14),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
                   title,
-                  style: TextStyle(fontFamily: 'OpenSans', fontSize: 13.sp,
+                  style: const TextStyle(
+                    fontFamily: 'Poppins',
+                    fontSize: 14,
                     fontWeight: FontWeight.w600,
                     color: Colors.white,
                   ),
                 ),
+                const SizedBox(height: 2),
                 Text(
                   subtitle,
-                  style: TextStyle(fontFamily: 'OpenSans', fontSize: 10.sp,
-                    fontWeight: FontWeight.w400,
-                    color: Colors.white60,
+                  style: TextStyle(
+                    fontFamily: 'Poppins',
+                    fontSize: 12,
+                    color: Colors.white.withValues(alpha: 0.6),
                   ),
                 ),
               ],
             ),
+          ),
+          Icon(
+            Icons.check_circle_rounded,
+            size: 20,
+            color: const Color(0xFF4ADE80).withValues(alpha: 0.85),
           ),
         ],
       ),

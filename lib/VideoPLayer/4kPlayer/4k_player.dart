@@ -31,6 +31,13 @@ import '../../features/equalizer/presentation/equalizer_sheet.dart';
 import '../custom_video_appBar.dart';
 import '../Resume/playback_position_store.dart';
 import '../safe_player_dispose.dart';
+import 'Extras/audio_export_sheet.dart';
+import 'Extras/clip_page.dart';
+import 'Extras/media_info_sheet.dart';
+import 'Extras/player_prefs.dart';
+import 'Extras/video_bookmarks.dart';
+import 'Extras/video_extras.dart';
+import 'Extras/vx_ui.dart';
 import 'FlotingVideo/floting_video.dart';
 import 'HDR/hdr.dart';
 import 'HDR/hdr_status_badge.dart';
@@ -56,6 +63,10 @@ class FullScreenVideoPlayerFixed extends StatefulWidget {
   final Player? externalPlayer;
   final VideoController? externalController;
 
+  /// Opened through another app's "Open with". No ad while it plays; backing
+  /// out into the app is the first moment one may appear.
+  final bool openedFromOtherApp;
+
   const FullScreenVideoPlayerFixed({
     super.key,
     this.videos = const [],
@@ -63,6 +74,7 @@ class FullScreenVideoPlayerFixed extends StatefulWidget {
     this.initialUrl,
     this.externalPlayer,
     this.externalController,
+    this.openedFromOtherApp = false,
   });
 
   @override
@@ -77,10 +89,30 @@ class _FullScreenVideoPlayerSystemVolumeState
   late int _currentIndex;
   late final Player _player;
   late final VideoController _controller;
+  late final VideoExtras _extras;
   VideoResizeMode _resizeMode = VideoResizeMode.fit;
+
+  /// Path of the local file playing, for the Save & Share tools.
+  String? _currentFile;
+
+  /// Night mode: a compressor that evens out loud and quiet sound.
+  bool _nightMode = false;
+
+  /// While a long press holds playback at 2×, and the speed to go back to.
+  bool _holding2x = false;
+  double _rateBeforeHold = 1.0;
+
+  void _onExtrasChanged() {
+    if (mounted) setState(() {});
+  }
 
   // ✅ true only if WE created the player (so we may dispose it)
   bool _ownsPlayer = false;
+
+  /// Opened from another app: system back first goes through the exit
+  /// interstitial, then sets this and pops for real.
+  bool _exitAdHandled = false;
+  bool _exitAdRunning = false;
 
   bool get _hasLocalList => widget.videos.isNotEmpty;
 
@@ -333,11 +365,28 @@ class _FullScreenVideoPlayerSystemVolumeState
   Future<void> _applyLimiter(bool on) async {
     if (on == _limiterOn) return;
     _limiterOn = on;
+    await _pushExtraFilters();
+  }
+
+  /// The player's own audio filters (Night mode, boost limiter), composed
+  /// into the shared chain — setVideoExtraFilters replaces the whole list,
+  /// so both always go together.
+  Future<void> _pushExtraFilters() async {
     try {
-      await AudioEffectsService.instance.setVideoExtraFilters(
-        on ? const ['alimiter=limit=0.92'] : const [],
-      );
+      await AudioEffectsService.instance.setVideoExtraFilters([
+        // Night mode: compress anything above -24 dB 4:1, then lift the
+        // result, so dialogue gets louder and explosions quieter.
+        if (_nightMode)
+          'acompressor=threshold=0.063:ratio=4:attack=5:release=150:makeup=3',
+        if (_limiterOn) 'alimiter=limit=0.92',
+      ]);
     } catch (_) {}
+  }
+
+  Future<void> _toggleNightMode() async {
+    setState(() => _nightMode = !_nightMode);
+    await _pushExtraFilters();
+    if (mounted) _toast(_t(_nightMode ? 'x_night_on' : 'x_night_off'));
   }
 
   Future<void> _setVolumeBoost(double percent) async {
@@ -508,6 +557,12 @@ class _FullScreenVideoPlayerSystemVolumeState
       });
     }
 
+    // Sleep timer, play mode, A-B repeat, sync, mirror, decoder, tracks.
+    _extras = VideoExtras(_player)..addListener(_onExtrasChanged);
+    // Seek step and hold-for-2× setting (Player settings in the sheet).
+    VideoPlayerPrefs.instance.ensureLoaded();
+    VideoPlayerPrefs.instance.seekSeconds.addListener(_onExtrasChanged);
+
     // ✅ Player gain init (boost ceiling + current gain).
     //    The mpv context is not ready the instant the Player is constructed, so
     //    this is deferred; every `open()` re-checks it as a safety net.
@@ -600,7 +655,10 @@ class _FullScreenVideoPlayerSystemVolumeState
         return;
       }
 
-      if (_currentIndex == widget.videos.length - 1) {
+      // Play mode decides what follows (in order / repeat all / shuffle).
+      // Repeat one never gets here: mpv loops the file itself.
+      final next = _extras.nextAfterEnd(_currentIndex, widget.videos.length);
+      if (next == null) {
         // End of the playlist — just stop. (The old code toggled a `_showLogo`
         // flag that nothing ever rendered, then waited 5 s and set it again.)
         await _player.pause();
@@ -608,7 +666,7 @@ class _FullScreenVideoPlayerSystemVolumeState
           setState(() => _controlsVisible = true);
         }
       } else {
-        await _playNext();
+        await _playIndex(next);
       }
     });
 
@@ -692,10 +750,13 @@ class _FullScreenVideoPlayerSystemVolumeState
       });
 
       _resumeKey = url;
+      _currentFile = null;
       _lastPersistedPosition = Duration.zero;
 
       await _player.open(Media(url), play: false);
       await _restoreGainAfterOpen();
+      // A-B points and subtitle sync belong to the previous file.
+      await _extras.onNewMedia();
       // Same as the local path: decide first, then start.
       await _offerResumeIfAny();
       if (!mounted) return;
@@ -788,8 +849,11 @@ class _FullScreenVideoPlayerSystemVolumeState
 
     if (file != null) {
       try {
+        _currentFile = file.path;
         await _player.open(Media(file.path), play: false);
         await _restoreGainAfterOpen();
+      // A-B points and subtitle sync belong to the previous file.
+      await _extras.onNewMedia();
         await Future.delayed(const Duration(milliseconds: 100));
         // Ask before playing, so the video doesn't start from 0:00 behind the
         // dialog and then jump.
@@ -1022,8 +1086,30 @@ class _FullScreenVideoPlayerSystemVolumeState
     if (mounted) _startHideTimer();
   }
 
+  /// Switches to video [index] of the local list.
+  Future<void> _playIndex(int index) async {
+    if (!_hasLocalList) return;
+    // Save where we are before the position stream resets to 0.
+    await _persistPosition(force: true);
+    _currentIndex = index.clamp(0, widget.videos.length - 1);
+    await _player.stop();
+    await _loadVideo();
+  }
+
   Future<void> _playNext() async {
     if (!_hasLocalList) return;
+
+    if (_extras.mode == VideoPlayMode.shuffle && widget.videos.length > 1) {
+      await _playIndex(_extras.randomOther(_currentIndex, widget.videos.length));
+      return;
+    }
+    // Repeat all wraps from the last video to the first.
+    if (_extras.mode == VideoPlayMode.repeatAll &&
+        _currentIndex == widget.videos.length - 1 &&
+        widget.videos.length > 1) {
+      await _playIndex(0);
+      return;
+    }
 
     if (_currentIndex < widget.videos.length - 1) {
       // Save where we are before the position stream resets to 0.
@@ -2237,6 +2323,21 @@ class _FullScreenVideoPlayerSystemVolumeState
   /// The `_skipDirection` / `_showSkipOverlay` flags that used to be set here
   /// were never rendered — `_showSeekOverlayText` is what actually draws the
   /// ±10 s badge — so they have been dropped.
+  void _startHold2x() {
+    if (_isLocked || _holding2x || !VideoPlayerPrefs.instance.holdFor2x.value) return;
+    if (!_player.state.playing) return;
+    HapticFeedback.lightImpact();
+    _rateBeforeHold = _playbackRate;
+    setState(() => _holding2x = true);
+    _player.setRate(2.0);
+  }
+
+  void _endHold2x() {
+    if (!_holding2x) return;
+    setState(() => _holding2x = false);
+    _player.setRate(_rateBeforeHold);
+  }
+
   void _onDoubleTapDown(TapDownDetails details) {
     if (_isLocked) return;
 
@@ -2246,7 +2347,8 @@ class _FullScreenVideoPlayerSystemVolumeState
     if (duration.inMilliseconds <= 0) return;
 
     final rewinding = details.localPosition.dx < width / 2;
-    final deltaMs = rewinding ? -10000 : 10000;
+    final step = VideoPlayerPrefs.instance.seekSeconds.value;
+    final deltaMs = (rewinding ? -step : step) * 1000;
 
     final newPos = Duration(
       milliseconds:
@@ -2259,7 +2361,8 @@ class _FullScreenVideoPlayerSystemVolumeState
       _bubblePos = newPos;
     });
 
-    _showSeekOverlayText(rewinding ? "-00:10" : "+00:10");
+    final label = '00:${step.toString().padLeft(2, '0')}';
+    _showSeekOverlayText(rewinding ? "-$label" : "+$label");
     _showSeekBubbleNow();
   }
 
@@ -2327,6 +2430,12 @@ class _FullScreenVideoPlayerSystemVolumeState
     _completedSub?.cancel();
     _playingSub?.cancel();
     _volumeSubscription?.cancel();
+    // Also stops its sleep timer, so a timer set here can't pause a player
+    // that has since moved on to the floating window.
+    _extras
+      ..removeListener(_onExtrasChanged)
+      ..dispose();
+    VideoPlayerPrefs.instance.seekSeconds.removeListener(_onExtrasChanged);
 
     _hideTimer?.cancel();
     _lockIconTimer?.cancel();
@@ -2425,15 +2534,15 @@ class _FullScreenVideoPlayerSystemVolumeState
     if (_isLocked) return;
 
     final size = MediaQuery.of(context).size;
-    final double panelWidth = (size.width * 0.42).clamp(280.0, 420.0);
+    final double panelWidth = (size.width * 0.42).clamp(300.0, 440.0);
 
     showGeneralDialog(
       context: context,
       barrierLabel: _t('player_controls_barrier_label'),
       barrierDismissible: true,
-      barrierColor: Colors.black.withValues(alpha:0.55),
+      barrierColor: Colors.black.withValues(alpha: 0.55),
       transitionDuration: const Duration(milliseconds: 220),
-      pageBuilder: (_, __, ___) {
+      pageBuilder: (sheetContext, __, ___) {
         return SafeArea(
           child: Align(
             alignment: Alignment.centerRight,
@@ -2444,245 +2553,11 @@ class _FullScreenVideoPlayerSystemVolumeState
                 height: double.infinity,
                 margin: const EdgeInsets.all(10),
                 decoration: BoxDecoration(
-                  color: Colors.black.withValues(alpha:0.92),
-                  borderRadius: BorderRadius.circular(20),
-                  border: Border.all(color: Colors.white.withValues(alpha:0.10)),
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.black.withValues(alpha:0.7),
-                      blurRadius: 30,
-                    ),
-                  ],
+                  color: VxColors.bg,
+                  borderRadius: BorderRadius.circular(22),
+                  border: Border.all(color: VxColors.border),
                 ),
-                child: Column(
-                  children: [
-                    const SizedBox(height: 8),
-
-                    // ✅ Header
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 12),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              _t('player_controls_title'),
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 15,
-                                fontWeight: FontWeight.w800,
-                              ),
-                            ),
-                          ),
-                          IconButton(
-                            onPressed: () => Navigator.pop(context),
-                            icon:
-                            const Icon(Icons.close, color: Colors.white70),
-                          ),
-                        ],
-                      ),
-                    ),
-
-                    Divider(color: Colors.white.withValues(alpha:0.12), height: 1),
-
-                    // ✅ Scroll Body
-                    Expanded(
-                      child: SingleChildScrollView(
-                        padding: const EdgeInsets.fromLTRB(12, 12, 12, 14),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            _sheetTitle(_t('player_quick_actions')),
-                            const SizedBox(height: 10),
-
-                            // ✅ same controls
-                            _controlGrid([
-                              _controlItem(
-                                icon: Icons.camera_alt,
-                                label: _t('player_action_screenshot'),
-                                onTap: () async {
-                                  Navigator.pop(context);
-                                  await _takeScreenshot();
-                                },
-                              ),
-                              _controlItem(
-                                icon: Icons.screen_rotation,
-                                label: _t('player_action_rotate'),
-                                onTap: () {
-                                  Navigator.pop(context);
-                                  _toggleOrientation();
-                                },
-                              ),
-                              _controlItem(
-                                icon: Icons.headphones,
-                                label: _audioOnly ? _t('player_action_video_on') : _t('player_action_audio_only'),
-                                active: _audioOnly,
-                                onTap: () async {
-                                  Navigator.pop(context);
-                                  await _toggleAudioOnly();
-                                },
-                              ),
-                              _controlItem(
-                                icon: Icons.graphic_eq,
-                                label: EqStrings.t(_lang, 'eq_title'),
-                                // Green when the VIDEO equalizer is switched
-                                // on — music has its own, independent switch.
-                                active: AudioEffectsService.instance
-                                    .settingsFor(MediaType.video)
-                                    .enabled,
-                                onTap: () async {
-                                  Navigator.pop(context);
-                                  await _openEqualizer();
-                                },
-                              ),
-                              _controlItem(
-                                icon: Icons.color_lens,
-                                label: _t('player_action_filters'),
-                                onTap: () {
-                                  Navigator.pop(context);
-                                  _openFilters();
-                                },
-                              ),
-                              _controlItem(
-                                icon: Icons.hdr_auto_select_sharp,
-                                label: _t('player_action_hdr'),
-                                active: _selectedFilter == 'hdr',
-                                onTap: () async {
-                                  Navigator.pop(context);
-                                  await toggleHdr();
-                                },
-                              ),
-                              _controlItem(
-                                icon: Icons.volume_up,
-                                label: _t('volume_title'),
-                                onTap: () {
-                                  Navigator.pop(context);
-                                  _openVolumeDialog();
-                                },
-                              ),
-                              // ✅ NEW: volume boost
-                              _controlItem(
-                                icon: Icons.graphic_eq,
-                                label: _t('player_action_boost'),
-                                active: _isBoosting,
-                                disabled: !_boostReady,
-                                onTap: !_boostReady
-                                    ? null
-                                    : () {
-                                  Navigator.pop(context);
-                                  _openBoostDialog();
-                                },
-                              ),
-                              _controlItem(
-                                icon: Icons.speed,
-                                label: _t('player_action_speed'),
-                                onTap: () {
-                                  Navigator.pop(context);
-                                  _openSpeedDialog();
-                                },
-                              ),
-                              _controlItem(
-                                icon: Icons.picture_in_picture_alt,
-                                label: _t('player_action_pip'),
-                                disabled: !_hasLocalList,
-                                onTap: !_hasLocalList
-                                    ? null
-                                    : () {
-                                  Navigator.pop(context); // close sheet only
-                                  _moveToFloating();
-                                },
-                              ),
-                            ]),
-
-                            const SizedBox(height: 14),
-                            Divider(color: Colors.white.withValues(alpha:0.12)),
-                            const SizedBox(height: 12),
-
-                            _sheetTitle(_t('player_playback_section')),
-                            const SizedBox(height: 10),
-
-                            Wrap(
-                              spacing: 10,
-                              runSpacing: 10,
-                              alignment: WrapAlignment.center,
-                              children: [
-                                _pillButton(
-                                  icon: _isLocked ? Icons.lock : Icons.lock_open,
-                                  label: _isLocked ? _t('player_locked') : _t('player_lock'),
-                                  active: _isLocked,
-                                  onTap: () {
-                                    Navigator.pop(context);
-                                    _toggleLock();
-                                  },
-                                ),
-                                _pillButton(
-                                  icon: Icons.replay_10,
-                                  label: "-10s",
-                                  onTap: () {
-                                    Navigator.pop(context);
-                                    _seekBy(const Duration(seconds: -10));
-                                  },
-                                ),
-                                _pillButton(
-                                  icon: globalPlayPause.isPlaying
-                                      ? Icons.pause_circle_filled
-                                      : Icons.play_circle_fill,
-                                  label:
-                                  globalPlayPause.isPlaying ? _t('common_pause') : _t('common_play'),
-                                  onTap: () {
-                                    Navigator.pop(context);
-                                    _togglePlayPause();
-                                  },
-                                ),
-                                _pillButton(
-                                  icon: Icons.forward_10,
-                                  label: "+10s",
-                                  onTap: () {
-                                    Navigator.pop(context);
-                                    _seekBy(const Duration(seconds: 10));
-                                  },
-                                ),
-                                _pillButton(
-                                  icon: Icons.skip_previous,
-                                  label: _t('player_prev'),
-                                  disabled: !_hasLocalList,
-                                  onTap: !_hasLocalList
-                                      ? null
-                                      : () async {
-                                    Navigator.pop(context);
-                                    await _playPrevious();
-                                  },
-                                ),
-                                _pillButton(
-                                  icon: Icons.skip_next,
-                                  label: _t('player_next'),
-                                  disabled: !_hasLocalList,
-                                  onTap: !_hasLocalList
-                                      ? null
-                                      : () async {
-                                    Navigator.pop(context);
-                                    await _playNext();
-                                  },
-                                ),
-                                _pillButton(
-                                  icon: _resizeMode == VideoResizeMode.fit
-                                      ? Icons.fit_screen
-                                      : _resizeMode == VideoResizeMode.fill
-                                      ? Icons.crop
-                                      : Icons.zoom_in_map,
-                                  label: _t('player_resize'),
-                                  onTap: () {
-                                    Navigator.pop(context);
-                                    _toggleResizeMode();
-                                  },
-                                ),
-                              ],
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
+                child: _controlsPanel(sheetContext),
               ),
             ),
           ),
@@ -2691,8 +2566,7 @@ class _FullScreenVideoPlayerSystemVolumeState
       transitionBuilder: (_, anim, __, child) {
         final curved = CurvedAnimation(parent: anim, curve: Curves.easeOutCubic);
         return SlideTransition(
-          position: Tween<Offset>(begin: const Offset(1, 0), end: Offset.zero)
-              .animate(curved),
+          position: Tween<Offset>(begin: const Offset(1, 0), end: Offset.zero).animate(curved),
           child: child,
         );
       },
@@ -2706,389 +2580,453 @@ class _FullScreenVideoPlayerSystemVolumeState
       context: context,
       backgroundColor: Colors.transparent,
       isScrollControlled: true,
-      builder: (_) {
+      builder: (sheetContext) {
         final h = MediaQuery.of(context).size.height;
-        final maxH = h * 0.4; // ✅ fixed height (change 0.60..0.75)
-
         return SafeArea(
+          top: false,
           child: Container(
-            margin: const EdgeInsets.all(0),
-            constraints: BoxConstraints(maxHeight: maxH), // ✅ fixed height
-            decoration: BoxDecoration(
-              color: Colors.black.withValues(alpha:0.92),
-              borderRadius: BorderRadius.circular(20),
-              border: Border.all(color: Colors.white.withValues(alpha:0.10)),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha:0.6),
-                  blurRadius: 30,
-                ),
-              ],
+            constraints: BoxConstraints(maxHeight: h * 0.78),
+            decoration: const BoxDecoration(
+              color: VxColors.bg,
+              borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
             ),
-            child: Column(
-              children: [
-                const SizedBox(height: 10),
-
-                // ✅ handle
-                Container(
-                  height: 5,
-                  width: 45,
-                  decoration: BoxDecoration(
-                    color: Colors.white24,
-                    borderRadius: BorderRadius.circular(50),
-                  ),
-                ),
-
-                // ✅ header row
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 12),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          _t('player_controls_title'),
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 15,
-                            fontWeight: FontWeight.w800,
-                          ),
-                        ),
-                      ),
-                      IconButton(
-                        onPressed: () => Navigator.pop(context),
-                        icon: const Icon(Icons.close, color: Colors.white70),
-                      ),
-                    ],
-                  ),
-                ),
-
-                Divider(color: Colors.white.withValues(alpha:0.12), height: 1),
-
-                // ✅ scrollable body
-                Expanded(
-                  child: SingleChildScrollView(
-                    padding: const EdgeInsets.fromLTRB(12, 12, 12, 14),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        _sheetTitle(_t('player_quick_actions')),
-                        const SizedBox(height: 10),
-
-                        // ✅ SAME ICONS (fixed size portrait/landscape)
-                        _controlGrid([
-                          _controlItem(
-                            icon: Icons.camera_alt,
-                            label: _t('player_action_screenshot'),
-                            onTap: () async {
-                              Navigator.pop(context);
-                              await _takeScreenshot();
-                            },
-                          ),
-                          _controlItem(
-                            icon: Icons.screen_rotation,
-                            label: _t('player_action_rotate'),
-                            onTap: () {
-                              Navigator.pop(context);
-                              _toggleOrientation();
-                            },
-                          ),
-                          _controlItem(
-                            icon: Icons.headphones,
-                            label: _audioOnly ? _t('player_action_video_on') : _t('player_action_audio_only'),
-                            active: _audioOnly,
-                            onTap: () async {
-                              Navigator.pop(context);
-                              await _toggleAudioOnly();
-                            },
-                          ),
-                          _controlItem(
-                            icon: Icons.graphic_eq,
-                            label: EqStrings.t(_lang, 'eq_title'),
-                            active: AudioEffectsService.instance
-                                .settingsFor(MediaType.video)
-                                .enabled,
-                            onTap: () async {
-                              Navigator.pop(context);
-                              await _openEqualizer();
-                            },
-                          ),
-                          _controlItem(
-                            icon: Icons.color_lens,
-                            label: _t('player_action_filters'),
-                            onTap: () {
-                              Navigator.pop(context);
-                              _openFilters();
-                            },
-                          ),
-                          _controlItem(
-                            icon: Icons.hdr_auto_select_sharp,
-                            label: _t('player_action_hdr'),
-                            active: _selectedFilter == 'hdr',
-                            onTap: () async {
-                              Navigator.pop(context);
-                              await toggleHdr();
-                            },
-                          ),
-                          _controlItem(
-                            icon: Icons.volume_up,
-                            label: _t('volume_title'),
-                            onTap: () {
-                              Navigator.pop(context);
-                              _openVolumeDialog();
-                            },
-                          ),
-                          // ✅ NEW: volume boost
-                          _controlItem(
-                            icon: Icons.graphic_eq,
-                            label: _t('player_action_boost'),
-                            active: _isBoosting,
-                            disabled: !_boostReady,
-                            onTap: !_boostReady
-                                ? null
-                                : () {
-                              Navigator.pop(context);
-                              _openBoostDialog();
-                            },
-                          ),
-                          _controlItem(
-                            icon: Icons.speed,
-                            label: _t('player_action_speed'),
-                            onTap: () {
-                              Navigator.pop(context);
-                              _openSpeedDialog();
-                            },
-                          ),
-                          _controlItem(
-                            icon: Icons.picture_in_picture_alt,
-                            label: _t('player_action_pip'),
-                            disabled: !_hasLocalList,
-                            onTap: !_hasLocalList
-                                ? null
-                                : () {
-                              Navigator.pop(context); // close sheet only
-                              _moveToFloating();
-                            },
-                          ),
-                        ]),
-
-                        const SizedBox(height: 14),
-                        Divider(color: Colors.white.withValues(alpha:0.12)),
-                        const SizedBox(height: 12),
-
-                        _sheetTitle(_t('player_playback_section')),
-                        const SizedBox(height: 10),
-
-                        Wrap(
-                          spacing: 10,
-                          runSpacing: 10,
-                          alignment: WrapAlignment.center,
-                          children: [
-                            _pillButton(
-                              icon: _isLocked ? Icons.lock : Icons.lock_open,
-                              label: _isLocked ? _t('player_locked') : _t('player_lock'),
-                              active: _isLocked,
-                              onTap: () {
-                                Navigator.pop(context);
-                                _toggleLock();
-                              },
-                            ),
-                            _pillButton(
-                              icon: Icons.replay_10,
-                              label: "-10s",
-                              onTap: () {
-                                Navigator.pop(context);
-                                _seekBy(const Duration(seconds: -10));
-                              },
-                            ),
-                            _pillButton(
-                              icon: globalPlayPause.isPlaying
-                                  ? Icons.pause_circle_filled
-                                  : Icons.play_circle_fill,
-                              label: globalPlayPause.isPlaying ? _t('common_pause') : _t('common_play'),
-                              onTap: () {
-                                Navigator.pop(context);
-                                _togglePlayPause();
-                              },
-                            ),
-                            _pillButton(
-                              icon: Icons.forward_10,
-                              label: "+10s",
-                              onTap: () {
-                                Navigator.pop(context);
-                                _seekBy(const Duration(seconds: 10));
-                              },
-                            ),
-                            _pillButton(
-                              icon: Icons.skip_previous,
-                              label: _t('player_prev'),
-                              disabled: !_hasLocalList,
-                              onTap: !_hasLocalList
-                                  ? null
-                                  : () async {
-                                Navigator.pop(context);
-                                await _playPrevious();
-                              },
-                            ),
-                            _pillButton(
-                              icon: Icons.skip_next,
-                              label: _t('player_next'),
-                              disabled: !_hasLocalList,
-                              onTap: !_hasLocalList
-                                  ? null
-                                  : () async {
-                                Navigator.pop(context);
-                                await _playNext();
-                              },
-                            ),
-                            _pillButton(
-                              icon: _resizeMode == VideoResizeMode.fit
-                                  ? Icons.fit_screen
-                                  : _resizeMode == VideoResizeMode.fill
-                                  ? Icons.crop
-                                  : Icons.zoom_in_map,
-                              label: _t('player_resize'),
-                              onTap: () {
-                                Navigator.pop(context);
-                                _toggleResizeMode();
-                              },
-                            ),
-                          ],
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ],
-            ),
+            child: _controlsPanel(sheetContext),
           ),
         );
       },
     );
   }
 
-  Widget _sheetTitle(String text) {
-    return Align(
-      alignment: Alignment.centerLeft,
-      child: Text(
-        text,
-        style: const TextStyle(
-          color: Colors.white,
-          fontSize: 14,
-          fontWeight: FontWeight.w800,
-        ),
-      ),
-    );
+  /// Local file behind the current video (null for a stream), for the
+  /// Save & Share tools.
+  String? get _currentFilePath {
+    final p = _currentFile;
+    if (p != null) return p;
+    final uri = _currentSource();
+    if (uri == null || uri.startsWith('http')) return null;
+    return uri.startsWith('file://') ? Uri.parse(uri).toFilePath() : uri;
   }
 
-  Widget _controlGrid(List<Widget> children) {
-    return GridView.count(
-      shrinkWrap: true,
-      physics: const NeverScrollableScrollPhysics(),
-      crossAxisCount: 4,
-      mainAxisSpacing: 10,
-      crossAxisSpacing: 10,
-      childAspectRatio: 1.2,
-      children: children,
-    );
-  }
+  void _toast(String m) => showCenterToast(context, m);
 
-  Widget _controlItem({
-    required IconData icon,
-    required String label,
-    required VoidCallback? onTap,
-    bool active = false,
-    bool disabled = false,
-  }) {
-    final isDisabled = disabled || onTap == null;
+  /// The controls sheet: sectioned grid of tools, playback pills and player
+  /// settings. Shared by the landscape side panel and the portrait sheet.
+  Widget _controlsPanel(BuildContext sheetContext) {
+    final prefs = VideoPlayerPrefs.instance;
 
-    return GestureDetector(
-      onTap: isDisabled ? null : onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
-        decoration: BoxDecoration(
-          color: active
-              ? Colors.white.withValues(alpha:0.18)
-              : Colors.white.withValues(alpha:0.08),
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(
-            color: active
-                ? Colors.white.withValues(alpha:0.22)
-                : Colors.white.withValues(alpha:0.10),
-          ),
-        ),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(
-              icon,
-              size: 24, // ✅ fixed size (portrait/landscape same)
-              color: isDisabled
-                  ? Colors.white24
-                  : active
-                  ? Colors.greenAccent
-                  : Colors.white,
-            ),
-            const SizedBox(height: 6),
-            Text(
-              label,
-              textAlign: TextAlign.center,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                color: isDisabled ? Colors.white24 : Colors.white70,
-                fontSize: 11,
-                fontWeight: FontWeight.w700,
+    return ListenableBuilder(
+      listenable: Listenable.merge([_extras, prefs.seekSeconds, prefs.holdFor2x]),
+      builder: (_, __) => StatefulBuilder(
+        builder: (_, setSheet) {
+          final x = _extras;
+          final path = _currentFilePath;
+          final hasFile = path != null && _resumeKey != null;
+          final secs = prefs.seekSeconds.value;
+
+          /// Closes the sheet, then runs [action].
+          VoidCallback close(FutureOr<void> Function() action) => () {
+                Navigator.pop(sheetContext);
+                action();
+              };
+
+          /// Runs [action] and keeps the sheet open (toggles).
+          VoidCallback keep(FutureOr<void> Function() action) => () async {
+                await action();
+                if (mounted) setState(() {});
+                setSheet(() {});
+              };
+
+          final sleepLeft = x.sleepLeft;
+
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (!isLandscape) ...[
+                const SizedBox(height: 10),
+                Container(
+                  height: 5,
+                  width: 42,
+                  decoration: BoxDecoration(
+                    color: Colors.white24,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                ),
+              ],
+              Padding(
+                padding: const EdgeInsets.fromLTRB(18, 10, 8, 6),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        _t('player_controls_title'),
+                        style: const TextStyle(
+                          fontFamily: 'Poppins',
+                          color: Colors.white,
+                          fontSize: 18,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      onPressed: () => Navigator.pop(sheetContext),
+                      icon: const Icon(Icons.close_rounded, color: Colors.white70),
+                    ),
+                  ],
+                ),
               ),
-            ),
-          ],
+              Flexible(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.fromLTRB(14, 4, 14, 18),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      _vxSection(_t('player_quick_actions'), [
+                        _vxTile(Icons.camera_alt_outlined, _t('player_action_screenshot'),
+                            close(_takeScreenshot)),
+                        _vxTile(Icons.screen_rotation_rounded, _t('player_action_rotate'),
+                            close(_toggleOrientation)),
+                        _vxTile(Icons.headphones_rounded,
+                            _audioOnly ? _t('player_action_video_on') : _t('player_action_audio_only'),
+                            keep(_toggleAudioOnly),
+                            active: _audioOnly),
+                        _vxTile(Icons.graphic_eq_rounded, EqStrings.t(_lang, 'eq_title'), close(_openEqualizer),
+                            active: AudioEffectsService.instance.settingsFor(MediaType.video).enabled),
+                        _vxTile(Icons.palette_outlined, _t('player_action_filters'), close(_openFilters)),
+                        _vxTile(Icons.auto_awesome_outlined, _t('player_action_hdr'), close(toggleHdr),
+                            active: _selectedFilter == 'hdr'),
+                        _vxTile(Icons.volume_up_outlined, _t('volume_title'), close(_openVolumeDialog)),
+                        _vxTile(Icons.bolt_rounded, _t('player_action_boost'),
+                            _boostReady ? close(_openBoostDialog) : null,
+                            active: _isBoosting),
+                        _vxTile(Icons.speed_rounded, _t('player_action_speed'), close(_openSpeedDialog),
+                            active: _playbackRate != 1.0),
+                        _vxTile(Icons.picture_in_picture_alt_outlined, _t('player_action_pip'),
+                            _hasLocalList ? close(_moveToFloating) : null),
+                      ]),
+                      _vxSection(_t('x_save_share'), badge: _t('x_new'), [
+                        _vxTile(Icons.bookmark_border_rounded, _t('x_bookmark'),
+                            hasFile
+                                ? close(() => showBookmarksSheet(context,
+                                    player: _player, videoKey: _resumeKey!, t: _t))
+                                : null,
+                            isNew: true),
+                        _vxTile(Icons.content_cut_rounded, _t('x_clip'),
+                            hasFile ? close(() => _openClip(path)) : null,
+                            isNew: true),
+                        _vxTile(Icons.music_note_outlined, _t('x_to_audio'),
+                            hasFile
+                                ? close(() => showAudioExportSheet(context,
+                                    path: path,
+                                    t: _t,
+                                    toast: _toast,
+                                    partStart: x.pointA,
+                                    partEnd: x.pointB))
+                                : null,
+                            isNew: true),
+                        _vxTile(Icons.info_outline_rounded, _t('x_media_info'),
+                            hasFile
+                                ? close(() => showMediaInfoSheet(context,
+                                    path: path, player: _player, t: _t, toast: _toast))
+                                : null,
+                            isNew: true),
+                      ]),
+                      _vxSection(_t('x_audio'), [
+                        _vxTile(Icons.queue_music_rounded, _t('x_audio_track'),
+                            close(() => showAudioTrackSheet(context, x, _t))),
+                        _vxTile(Icons.multitrack_audio_rounded, _t('x_audio_sync'),
+                            close(() => showAudioSyncSheet(context, x, _t)),
+                            active: x.audioDelayMs != 0),
+                        _vxTile(x.muted ? Icons.volume_off_rounded : Icons.volume_mute_outlined,
+                            x.muted ? _t('x_unmute') : _t('x_mute'), keep(x.toggleMute),
+                            active: x.muted),
+                        _vxTile(Icons.nightlight_outlined, _t('x_night'), keep(_toggleNightMode),
+                            active: _nightMode, isNew: true),
+                      ]),
+                      _vxSection(_t('x_subtitles'), [
+                        _vxTile(Icons.subtitles_outlined, _t('x_subtitles'),
+                            close(() => showSubtitlesSheet(context, x, _t, toast: _toast)),
+                            active: !{'no', 'auto'}.contains(_player.state.track.subtitle.id)),
+                        _vxTile(Icons.av_timer_rounded, _t('x_sub_sync_short'),
+                            close(() => showSubtitleSyncSheet(context, x, _t)),
+                            active: x.subDelayMs != 0),
+                      ]),
+                      _vxSection(_t('x_timer_repeat'), [
+                        _vxTile(
+                            Icons.bedtime_outlined,
+                            sleepLeft != null
+                                ? formatSleepLeft(sleepLeft)
+                                : x.sleepAtEnd
+                                    ? _t('x_sleep_end_short')
+                                    : _t('x_sleep'),
+                            close(() => showSleepTimerSheet(context, x, _t, toast: _toast)),
+                            active: x.sleepActive),
+                        _vxTile(playModeIcon(x.mode), playModeLabel(x.mode, _t),
+                            close(() => showPlayModeSheet(context, x, _t, hasList: _hasLocalList)),
+                            active: x.mode != VideoPlayMode.inOrder),
+                        _vxTile(
+                            Icons.compare_arrows_rounded,
+                            x.abActive
+                                ? 'A ⇄ B'
+                                : x.pointA != null
+                                    ? _t('x_ab_set_b')
+                                    : _t('x_ab'),
+                            close(() async {
+                              final key = await x.tapAb();
+                              if (mounted) _toast(_t(key));
+                            }),
+                            active: x.pointA != null),
+                      ]),
+                      _vxSection(_t('x_display'), [
+                        _vxTile(Icons.flip_rounded, _t('x_mirror'), keep(x.toggleMirror), active: x.mirrored),
+                        _vxTile(Icons.memory_rounded,
+                            x.hardwareDecoding ? _t('x_decoder_hw') : _t('x_decoder_sw'),
+                            close(() => showDecoderSheet(context, x, _t)),
+                            active: !x.hardwareDecoding),
+                        _vxTile(Icons.brightness_6_outlined, _t('x_brightness'),
+                            close(() => showBrightnessSheet(
+                                  context,
+                                  _t,
+                                  initial: _brightness,
+                                  onChanged: (v) {
+                                    _brightness = v;
+                                    ScreenBrightness()
+                                        .setApplicationScreenBrightness(v)
+                                        .catchError((Object _) {});
+                                  },
+                                ))),
+                      ]),
+                      _vxSectionTitle(_t('player_playback_section')),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          _vxPill(_isLocked ? Icons.lock_rounded : Icons.lock_open_rounded,
+                              _isLocked ? _t('player_locked') : _t('player_lock'), close(_toggleLock)),
+                          _vxPill(_seekIcon(back: true), '-${secs}s',
+                              keep(() => _seekBy(Duration(seconds: -secs)))),
+                          _vxPill(
+                              globalPlayPause.isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                              globalPlayPause.isPlaying ? _t('common_pause') : _t('common_play'),
+                              keep(_togglePlayPause)),
+                          _vxPill(_seekIcon(back: false), '+${secs}s',
+                              keep(() => _seekBy(Duration(seconds: secs)))),
+                          _vxPill(Icons.skip_previous_rounded, _t('player_prev'),
+                              _canPrev ? close(_playPrevious) : null),
+                          _vxPill(Icons.skip_next_rounded, _t('player_next'),
+                              _canNext ? close(_playNext) : null),
+                          _vxPill(Icons.fit_screen_outlined, _t('player_resize'), keep(_toggleResizeMode)),
+                        ],
+                      ),
+                      const SizedBox(height: 18),
+                      _vxSectionTitle(_t('x_player_settings'), badge: _t('x_new')),
+                      VxCard(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(_t('x_seek_time'),
+                                style: const TextStyle(
+                                    fontFamily: 'Poppins',
+                                    color: Colors.white,
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w700)),
+                            Text(_t('x_seek_time_sub'),
+                                style: const TextStyle(fontFamily: 'Poppins', color: VxColors.muted, fontSize: 11.5)),
+                            const SizedBox(height: 10),
+                            VxSegmented<int>(
+                              values: VideoPlayerPrefs.seekChoices,
+                              selected: secs,
+                              label: (s) => '${s}s',
+                              onChanged: prefs.setSeekSeconds,
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      VxSwitchTile(
+                        title: _t('x_hold_2x'),
+                        subtitle: _t('x_hold_2x_sub'),
+                        value: prefs.holdFor2x.value,
+                        onChanged: prefs.setHoldFor2x,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  /// ±seconds icon for the current seek step (Material has 5 / 10 / 30).
+  IconData _seekIcon({required bool back}) {
+    final s = VideoPlayerPrefs.instance.seekSeconds.value;
+    return switch (s) {
+      5 => back ? Icons.replay_5_rounded : Icons.forward_5_rounded,
+      10 => back ? Icons.replay_10_rounded : Icons.forward_10_rounded,
+      30 => back ? Icons.replay_30_rounded : Icons.forward_30_rounded,
+      _ => back ? Icons.replay_rounded : Icons.forward_rounded,
+    };
+  }
+
+  /// A single video (or a stream) has nothing to go back or forward to,
+  /// except in Shuffle / Repeat all on a real list.
+  bool get _canNext =>
+      _hasLocalList &&
+      widget.videos.length > 1 &&
+      (_currentIndex < widget.videos.length - 1 || _extras.mode != VideoPlayMode.inOrder);
+  bool get _canPrev => _hasLocalList && widget.videos.length > 1 && _currentIndex > 0;
+
+  Future<void> _openClip(String path) async {
+    _player.pause();
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        settings: const RouteSettings(name: 'VideoClipScreen'),
+        builder: (_) => ClipPage(
+          path: path,
+          t: _t,
+          duration: _player.state.duration,
+          initialStart: _player.state.position,
+          videoHeight: _player.state.height,
         ),
       ),
     );
   }
 
-  Widget _pillButton({
-    required IconData icon,
-    required String label,
-    required VoidCallback? onTap,
-    bool active = false,
-    bool disabled = false,
-  }) {
-    final isDisabled = disabled || onTap == null;
-
-    return InkWell(
-      onTap: isDisabled ? null : onTap,
-      borderRadius: BorderRadius.circular(999),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-        decoration: BoxDecoration(
-          color: active
-              ? Colors.white.withValues(alpha:0.18)
-              : Colors.white.withValues(alpha:0.10),
-          borderRadius: BorderRadius.circular(999),
-          border: Border.all(color: Colors.white.withValues(alpha:0.12)),
-        ),
+  Widget _vxSectionTitle(String text, {String? badge}) => Padding(
+        padding: const EdgeInsets.only(top: 6, bottom: 10, left: 2),
         child: Row(
-          mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(
-              icon,
-              size: 18, // ✅ fixed size (portrait/landscape same)
-              color: isDisabled
-                  ? Colors.white24
-                  : active
-                  ? Colors.greenAccent
-                  : Colors.white,
-            ),
-            const SizedBox(width: 8),
             Text(
-              label,
-              style: TextStyle(
-                color: isDisabled ? Colors.white24 : Colors.white70,
-                fontSize: 12,
+              text,
+              style: const TextStyle(
+                fontFamily: 'Poppins',
+                color: Colors.white,
+                fontSize: 14.5,
                 fontWeight: FontWeight.w800,
               ),
             ),
+            if (badge != null) ...[
+              const SizedBox(width: 8),
+              VxBadge(badge),
+            ],
           ],
+        ),
+      );
+
+  /// Titled 4-column grid of tiles, then a divider.
+  Widget _vxSection(String title, List<Widget> tiles, {String? badge}) {
+    const cols = 4;
+    final rows = <Widget>[];
+    for (var i = 0; i < tiles.length; i += cols) {
+      final slice = tiles.sublist(i, (i + cols).clamp(0, tiles.length));
+      rows.add(Padding(
+        padding: const EdgeInsets.only(bottom: 8),
+        child: Row(
+          children: [
+            for (var j = 0; j < cols; j++) ...[
+              if (j > 0) const SizedBox(width: 8),
+              Expanded(child: j < slice.length ? slice[j] : const SizedBox()),
+            ],
+          ],
+        ),
+      ));
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _vxSectionTitle(title, badge: badge),
+        ...rows,
+        const SizedBox(height: 6),
+        const Divider(color: VxColors.border, height: 1),
+        const SizedBox(height: 10),
+      ],
+    );
+  }
+
+  Widget _vxTile(
+    IconData icon,
+    String label,
+    VoidCallback? onTap, {
+    bool active = false,
+    bool isNew = false,
+  }) {
+    final disabled = onTap == null;
+    final fg = disabled ? Colors.white24 : (active ? VxColors.accent : Colors.white);
+    return AspectRatio(
+      aspectRatio: 1.0,
+      child: Material(
+        color: active ? VxColors.accent.withValues(alpha: 0.14) : VxColors.card,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+          side: BorderSide(color: active ? VxColors.accent.withValues(alpha: 0.6) : VxColors.border),
+        ),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(16),
+          onTap: onTap,
+          child: Stack(
+            children: [
+              Center(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(icon, color: fg, size: 22),
+                      const SizedBox(height: 7),
+                      Text(
+                        label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontFamily: 'Poppins',
+                          color: disabled ? Colors.white24 : Colors.white.withValues(alpha: 0.85),
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              if (isNew)
+                Positioned(top: 5, right: 5, child: VxBadge(_t('x_new'), small: true)),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _vxPill(IconData icon, String label, VoidCallback? onTap) {
+    final disabled = onTap == null;
+    return Material(
+      color: VxColors.card,
+      shape: const StadiumBorder(side: BorderSide(color: VxColors.border)),
+      child: InkWell(
+        customBorder: const StadiumBorder(),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, color: disabled ? Colors.white24 : Colors.white, size: 19),
+              const SizedBox(width: 8),
+              Text(
+                label,
+                style: TextStyle(
+                  fontFamily: 'Poppins',
+                  color: disabled ? Colors.white24 : Colors.white,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -3329,8 +3267,11 @@ class _FullScreenVideoPlayerSystemVolumeState
     final bool isLandscape =
         MediaQuery.of(context).orientation == Orientation.landscape;
 
-    final playSize = isLandscape ? 22.sp : 45.sp;
-    final sideSize = isLandscape ? 15.sp : 28.sp;
+    // Landscape uses fixed logical sizes: ScreenUtil's .sp follows the long
+    // landscape width, which is why these had been cut to 22.sp / 15.sp and
+    // came out far smaller than in portrait.
+    final playSize = isLandscape ? 44.0 : 45.sp;
+    final sideSize = isLandscape ? 26.0 : 28.sp;
     final bottomPadding = isLandscape ? 0.sp : 40.sp;
 
     final maxMs = _totalDuration.inMilliseconds;
@@ -3374,17 +3315,25 @@ class _FullScreenVideoPlayerSystemVolumeState
             FilterSweep(trigger: _filterSweep),
           ],
         ),
-        child: Video(
-          controller: _controller,
-          fit:
-          _resizeMode == VideoResizeMode.fit
-              ? BoxFit.contain // whole frame, letterboxed
-              : _resizeMode == VideoResizeMode.fill
-              ? BoxFit.cover // fill screen, keep aspect, crop overflow
-              : _resizeMode == VideoResizeMode.zoom
-              ? BoxFit.fitWidth // zoom to width, crop top/bottom
-              : BoxFit.fill, // stretch: distort to exactly fill screen
-          controls: null,
+        // Mirror flips the picture only: subtitles are drawn by the separate
+        // SubtitleView in the stack, so their text never reads backwards (and
+        // pinch-zoom doesn't blow them up either).
+        child: Transform.flip(
+          flipX: _extras.mirrored,
+          child: Video(
+            controller: _controller,
+            fit:
+            _resizeMode == VideoResizeMode.fit
+                ? BoxFit.contain // whole frame, letterboxed
+                : _resizeMode == VideoResizeMode.fill
+                ? BoxFit.cover // fill screen, keep aspect, crop overflow
+                : _resizeMode == VideoResizeMode.zoom
+                ? BoxFit.fitWidth // zoom to width, crop top/bottom
+                : BoxFit.fill, // stretch: distort to exactly fill screen
+            controls: null,
+            subtitleViewConfiguration:
+                const SubtitleViewConfiguration(visible: false),
+          ),
         ),
       ),
     );
@@ -3393,9 +3342,30 @@ class _FullScreenVideoPlayerSystemVolumeState
     // so the PiP hand-off silently stopped working. `PopScope` is the API that
     // works with the new back dispatcher.
     return PopScope(
-      canPop: true,
+      // A video opened with "Open with" holds the system back once, so
+      // returning into the app can carry the same exit interstitial as the
+      // top bar's back button.
+      canPop: !widget.openedFromOtherApp || _exitAdHandled,
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) return;
+        if (!didPop) {
+          if (!widget.openedFromOtherApp || _exitAdHandled || _exitAdRunning) return;
+          _exitAdRunning = true;
+          _player.pause();
+          InterstitialManager.instance.showIfEligible(
+            ignoreActionCount: true,
+            onDone: () {
+              if (!mounted) return;
+              ScreenBrightness()
+                  .resetApplicationScreenBrightness()
+                  .catchError((Object _) {});
+              setState(() => _exitAdHandled = true);
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (mounted) Navigator.pop(context);
+              });
+            },
+          );
+          return;
+        }
         // Only hand over to PiP for local playlists; URL streams have no queue.
         // if (_hasLocalList) _moveToFloating();
       },
@@ -3422,6 +3392,10 @@ class _FullScreenVideoPlayerSystemVolumeState
         onTap: _onScreenTap,
         onDoubleTapDown: _onDoubleTapDown,
 
+        // Hold for 2×: plays fast while the finger stays down.
+        onLongPressStart: (_) => _startHold2x(),
+        onLongPressEnd: (_) => _endHold2x(),
+
         child: Scaffold(
           backgroundColor: Colors.black,
           body:
@@ -3436,6 +3410,27 @@ class _FullScreenVideoPlayerSystemVolumeState
               : Stack(
             children: [
               Positioned.fill(child: videoWidget),
+
+              // Subtitles, outside the video's mirror / zoom transform.
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: SubtitleView(
+                    controller: _controller,
+                    configuration: const SubtitleViewConfiguration(
+                      style: TextStyle(
+                        height: 1.3,
+                        fontSize: 30,
+                        color: Colors.white,
+                        fontWeight: FontWeight.w600,
+                        shadows: [
+                          Shadow(blurRadius: 4, color: Colors.black),
+                          Shadow(blurRadius: 10, color: Colors.black87),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
 
               // subtle vignette (same)
               IgnorePointer(
@@ -3498,6 +3493,26 @@ class _FullScreenVideoPlayerSystemVolumeState
                           text: _seekOverlayText,
                           accent: ColorSelect.maineColor,
                           fontSize: 20,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+
+              // Hold-for-2× badge, while the long press lasts.
+              if (_holding2x)
+                Positioned(
+                  top: isLandscape ? 24 : 110,
+                  left: 0,
+                  right: 0,
+                  child: IgnorePointer(
+                    child: Center(
+                      child: _hudPopIn(
+                        child: _hudPill(
+                          icon: Icons.fast_forward_rounded,
+                          text: '2×',
+                          accent: VxColors.accent,
+                          fontSize: 16,
                         ),
                       ),
                     ),
@@ -3672,6 +3687,7 @@ class _FullScreenVideoPlayerSystemVolumeState
                               // over the video's own audio.
                               _player.pause();
                               InterstitialManager.instance.showIfEligible(
+                                ignoreActionCount: widget.openedFromOtherApp,
                                 onDone: () {
                                   if (!mounted) return;
                                   ScreenBrightness()
@@ -3711,6 +3727,7 @@ class _FullScreenVideoPlayerSystemVolumeState
                               // Paused first, as above.
                               _player.pause();
                               InterstitialManager.instance.showIfEligible(
+                                ignoreActionCount: widget.openedFromOtherApp,
                                 onDone: () {
                                   if (!mounted) return;
                                   ScreenBrightness()
@@ -3874,23 +3891,28 @@ class _FullScreenVideoPlayerSystemVolumeState
                             IconButton(
                               icon: const Icon(Icons.lock_open),
                               color: Colors.white,
+                              // Sized with the rest of the row; it used the
+                              // 24px default and looked out of place.
+                              iconSize: sideSize,
                               onPressed: _toggleLock,
                             ),
                             IconButton(
                               icon: const Icon(Icons.skip_previous),
                               color: Colors.white,
                               iconSize: sideSize + 4,
-                              onPressed:
-                              _hasLocalList ? _playPrevious : null,
+                              // Dimmed with nothing to go back to (a single
+                              // video), instead of looking live and doing
+                              // nothing.
+                              onPressed: _canPrev ? _playPrevious : null,
+                              disabledColor: Colors.white24,
                             ),
                             IconButton(
-                              icon: const Icon(Icons.replay_10),
+                              icon: Icon(_seekIcon(back: true)),
                               color: Colors.white,
                               iconSize: sideSize + 4,
-                              onPressed:
-                                  () => _seekBy(
-                                const Duration(seconds: -10),
-                              ),
+                              onPressed: () => _seekBy(Duration(
+                                seconds: -VideoPlayerPrefs.instance.seekSeconds.value,
+                              )),
                             ),
                             IconButton(
                               icon: Icon(
@@ -3903,20 +3925,19 @@ class _FullScreenVideoPlayerSystemVolumeState
                               onPressed: _togglePlayPause,
                             ),
                             IconButton(
-                              icon: const Icon(Icons.forward_10),
+                              icon: Icon(_seekIcon(back: false)),
                               color: Colors.white,
                               iconSize: sideSize + 4,
-                              onPressed:
-                                  () => _seekBy(
-                                const Duration(seconds: 10),
-                              ),
+                              onPressed: () => _seekBy(Duration(
+                                seconds: VideoPlayerPrefs.instance.seekSeconds.value,
+                              )),
                             ),
                             IconButton(
                               icon: const Icon(Icons.skip_next),
                               color: Colors.white,
                               iconSize: sideSize + 4,
-                              onPressed:
-                              _hasLocalList ? _playNext : null,
+                              onPressed: _canNext ? _playNext : null,
+                              disabledColor: Colors.white24,
                             ),
                             IconButton(
                               icon: Icon(
@@ -3928,6 +3949,7 @@ class _FullScreenVideoPlayerSystemVolumeState
                                     : Icons.zoom_in_map,
                               ),
                               color: Colors.white,
+                              iconSize: sideSize,
                               onPressed: _toggleResizeMode,
                             ),
                           ],

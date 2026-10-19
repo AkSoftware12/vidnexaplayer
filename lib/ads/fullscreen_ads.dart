@@ -12,6 +12,14 @@ import 'package:google_mobile_ads/google_mobile_ads.dart';
 
 import 'ad_config.dart';
 
+/// Fail hue preloader ko dobara start karne ke beech kam se kam gap. Restart
+/// matlab nayi ad request: pehle har foreground aur har khali pollAd par
+/// restart hota tha, to no-fill mein fail hone wali requests ki line lag jaati.
+const Duration _preloaderRestartGap = Duration(minutes: 2);
+
+bool _restartTooSoon(DateTime? last) =>
+    last != null && DateTime.now().difference(last) < _preloaderRestartGap;
+
 // ============================================================================
 // APP OPEN
 // ============================================================================
@@ -26,7 +34,9 @@ class AppOpenManager {
   bool _lastPreloadFailed = false;
   bool _splashDone = false;
   DateTime? _lastShown;
+  DateTime? _lastRestart;
   DateTime? _backgroundAt;
+  DateTime? _suppressUntil;
   StreamSubscription<AppState>? _sub;
 
   /// Naam jo aap navigator observer se set karo (excluded screens ke liye).
@@ -65,11 +75,31 @@ class AppOpenManager {
     }
   }
 
+  /// Premium: preloader band, taaki background mein koi ad request na jaye.
+  Future<void> stop() async {
+    if (!_started) return;
+    _started = false;
+    try {
+      await AppOpenAdPreloader.destroy(_preloadId);
+    } catch (_) {}
+  }
+
+  /// "Open with" se video aaya: is foreground par App Open nahi.
+  ///
+  /// A time window rather than a one-shot flag because the foreground event
+  /// and the intent reach Dart in either order — Android delivers onNewIntent
+  /// after onStart for a stopped activity — and [show] only checks after it
+  /// has waited for `resumed`, by which point both have arrived.
+  void suppressForExternalOpen() {
+    _suppressUntil = DateTime.now().add(const Duration(seconds: 5));
+  }
+
   /// Preload fail hua tha (jaise offline) aur buffer khali hai -> dobara start.
   Future<void> _restartIfNeeded() async {
     if (!_started) return start();
-    if (!_lastPreloadFailed) return;
+    if (!_lastPreloadFailed || _restartTooSoon(_lastRestart)) return;
     if (await AppOpenAdPreloader.isAdAvailable(_preloadId)) return;
+    _lastRestart = DateTime.now();
     Ads.log(_tag, 'Preloader restart');
     try {
       await AppOpenAdPreloader.destroy(_preloadId);
@@ -88,9 +118,10 @@ class AppOpenManager {
       if (state != AppState.foreground) return;
       final backgroundAt = _backgroundAt;
       _backgroundAt = null;
-      // Offline mein fail hue preloaders/pools net aane ke baad yahan se phir chalu honge
+      // Offline mein fail hue preloaders/pools net aane ke baad yahan se phir
+      // chalu honge (backoff/throttle ke andar). Rewarded nahi: wo sirf unlock
+      // prompt par load hota hai.
       unawaited(InterstitialManager.instance.refresh());
-      unawaited(RewardedManager.instance.refresh());
       for (final hook in Ads.foregroundHooks) {
         hook();
       }
@@ -134,6 +165,10 @@ class AppOpenManager {
 
     if (!fromSplash) {
       final now = DateTime.now();
+      if (_suppressUntil != null && now.isBefore(_suppressUntil!)) {
+        Ads.log(_tag, 'Opened from another app');
+        return finish();
+      }
       if (currentScreen != null && _c.appOpenExcludedScreens.contains(currentScreen)) {
         Ads.log(_tag, 'Excluded screen: $currentScreen');
         return finish();
@@ -239,6 +274,7 @@ class InterstitialManager {
   int _actionCount = 0;
   int _shownThisSession = 0;
   DateTime? _lastShown;
+  DateTime? _lastRestart;
 
   AdConfig get _c => Ads.config;
 
@@ -256,7 +292,10 @@ class InterstitialManager {
           bufferSize: _c.interstitialBufferSize,
         ),
         callback: PreloadCallback(
-          onAdPreloaded: (_, __) => _lastPreloadFailed = false,
+          onAdPreloaded: (_, __) {
+            _lastPreloadFailed = false;
+            Ads.log(_tag, 'Ad ready in buffer');
+          },
           onAdFailedToPreload: (_, e) {
             _lastPreloadFailed = true;
             Ads.log(_tag, 'Preload failed: ${e.message}');
@@ -271,8 +310,9 @@ class InterstitialManager {
 
   Future<void> _restartIfNeeded() async {
     if (!_started) return start();
-    if (!_lastPreloadFailed) return;
+    if (!_lastPreloadFailed || _restartTooSoon(_lastRestart)) return;
     if (await InterstitialAdPreloader.isAdAvailable(_preloadId)) return;
+    _lastRestart = DateTime.now();
     try {
       await InterstitialAdPreloader.destroy(_preloadId);
     } catch (_) {}
@@ -283,7 +323,14 @@ class InterstitialManager {
   /// Kisi action par call karo (screen kholna, video band karna, etc.).
   /// Rules pass hue aur ad ready hai to dikhayega; warna turant onDone.
   /// [force] = rules ignore (sirf premium/enabled check).
-  Future<void> showIfEligible({required VoidCallback onDone, bool force = false}) async {
+  /// [ignoreActionCount] = "har 3rd action" wala rule chhodo; time gaps aur
+  /// session cap lagu rahenge. "Open with" video se back karke app mein aana
+  /// wahi pehla moment hai jab ad dikh sakta hai.
+  Future<void> showIfEligible({
+    required VoidCallback onDone,
+    bool force = false,
+    bool ignoreActionCount = false,
+  }) async {
     var finished = false;
     void finish() {
       if (finished) return;
@@ -296,7 +343,7 @@ class InterstitialManager {
     if (!force) {
       _actionCount++;
       final now = DateTime.now();
-      if (_actionCount < _c.interstitialScreenIntervalCount) {
+      if (!ignoreActionCount && _actionCount < _c.interstitialScreenIntervalCount) {
         Ads.log(_tag, 'Action $_actionCount/${_c.interstitialScreenIntervalCount}');
         return finish();
       }
@@ -353,69 +400,118 @@ class InterstitialManager {
 
   /// Net wapas aane par / app foreground par call kar sakte ho.
   Future<void> refresh() => _restartIfNeeded();
+
+  /// Premium: preloader band, taaki background mein koi ad request na jaye.
+  Future<void> stop() async {
+    if (!_started) return;
+    _started = false;
+    try {
+      await InterstitialAdPreloader.destroy(_preloadId);
+    } catch (_) {}
+  }
 }
 
 // ============================================================================
 // REWARDED (feature unlock: Enhance, Filters, ...)
 // ============================================================================
+//
+// Preloader nahi, seedha RewardedAd.load: ad tabhi maanga jaata hai jab
+// unlock prompt khulta hai. Pehle har session mein startup par ek rewarded
+// load hota tha jo zyada tar kabhi nahi dikhta, aur Preloader dikhne ke baad
+// agla khud load kar leta tha, jabki 30 min ke unlock window mein uski
+// zaroorat nahi padti.
 class RewardedManager {
   RewardedManager._();
   static final RewardedManager instance = RewardedManager._();
 
-  static const String _preloadId = 'rewarded_main';
   static const String _tag = 'Rewarded';
 
-  bool _started = false;
-  bool _lastPreloadFailed = false;
+  /// Rewarded ads 1 ghante baad expire ho jaate hain.
+  static const Duration _expiry = Duration(minutes: 55);
+
+  /// Load fail hone ke baad itni der nayi request nahi.
+  static const Duration _failPause = Duration(seconds: 30);
+
+  RewardedAd? _ad;
+  DateTime? _loadedAt;
+  bool _loading = false;
+  DateTime? _blockedUntil;
+
+  /// Prompt ka "Watch ad" button isko sunta hai.
+  /// null = load ho raha hai, true = ready, false = abhi nahi mila.
+  final ValueNotifier<bool?> availability = ValueNotifier<bool?>(null);
 
   AdConfig get _c => Ads.config;
 
-  Future<void> start() async {
-    if (_started || !_c.adsAllowed || !_c.rewardedEnabled) return;
-    _started = true;
-    _lastPreloadFailed = false;
-    Ads.log(_tag, 'Preloader start');
-    try {
-      await RewardedAdPreloader.start(
-        preloadId: _preloadId,
-        preloadConfiguration: PreloadConfiguration(
-          adUnitId: _c.rewardedUnitId,
-          request: Ads.request(),
-          bufferSize: 1,
-        ),
-        callback: PreloadCallback(
-          onAdPreloaded: (_, __) => _lastPreloadFailed = false,
-          onAdFailedToPreload: (_, e) {
-            _lastPreloadFailed = true;
-            Ads.log(_tag, 'Preload failed: ${e.message}');
-          },
-        ),
-      );
-    } catch (e) {
-      _started = false;
-      Ads.log(_tag, 'Preloader start error: $e');
+  void _dropExpired() {
+    final at = _loadedAt;
+    if (_ad != null && at != null && DateTime.now().difference(at) > _expiry) {
+      _ad!.dispose();
+      _ad = null;
+      _loadedAt = null;
     }
   }
 
-  Future<void> refresh() async {
-    if (!_started) return start();
-    if (!_lastPreloadFailed) return;
-    if (await RewardedAdPreloader.isAdAvailable(_preloadId)) return;
-    try {
-      await RewardedAdPreloader.destroy(_preloadId);
-    } catch (_) {}
-    _started = false;
-    await start();
+  /// Unlock prompt khulte hi call karo. Ek hi ad load karta hai (pehle se ready
+  /// ho ya load chal raha ho to kuch nahi).
+  void prepare() {
+    if (!_c.adsAllowed || !_c.rewardedEnabled || !Ads.sdkReady) {
+      availability.value = false;
+      return;
+    }
+    _dropExpired();
+    if (_ad != null) {
+      availability.value = true;
+      return;
+    }
+    if (_loading) return;
+    final blocked = _blockedUntil;
+    if (blocked != null && DateTime.now().isBefore(blocked)) {
+      availability.value = false;
+      return;
+    }
+    _loading = true;
+    availability.value = null;
+    Ads.log(_tag, 'Load');
+    RewardedAd.load(
+      adUnitId: _c.rewardedUnitId,
+      request: Ads.request(),
+      rewardedAdLoadCallback: RewardedAdLoadCallback(
+        onAdLoaded: (ad) {
+          _loading = false;
+          // Premium bought while it loaded.
+          if (!_c.adsAllowed) {
+            ad.dispose();
+            return;
+          }
+          _ad = ad;
+          _loadedAt = DateTime.now();
+          _blockedUntil = null;
+          availability.value = true;
+        },
+        onAdFailedToLoad: (e) {
+          _loading = false;
+          _blockedUntil = DateTime.now().add(_failPause);
+          Ads.log(_tag, 'Load failed: ${e.message}');
+          availability.value = false;
+        },
+      ),
+    );
+  }
+
+  /// Premium: rakha hua ad hatao.
+  Future<void> stop() async {
+    _ad?.dispose();
+    _ad = null;
+    _loadedAt = null;
+    availability.value = null;
   }
 
   /// "Watch ad" button enable karne ke liye.
   Future<bool> isReady() async {
     if (!_c.adsAllowed) return true;
-    try {
-      return await RewardedAdPreloader.isAdAvailable(_preloadId);
-    } catch (_) {
-      return false;
-    }
+    _dropExpired();
+    return _ad != null;
   }
 
   /// Ad dikhata hai. true = user ne poora dekha, feature unlock karo.
@@ -425,16 +521,16 @@ class RewardedManager {
     if (!_c.adsAllowed) return true;
     if (!_c.rewardedEnabled || Ads.fullscreenShowing) return false;
 
-    RewardedAd? ad;
-    try {
-      ad = await RewardedAdPreloader.pollAd(_preloadId);
-    } catch (e) {
-      Ads.log(_tag, 'pollAd error: $e');
-    }
+    _dropExpired();
+    final ad = _ad;
     if (ad == null) {
-      unawaited(refresh());
+      prepare();
       return false;
     }
+    // Agla ad yahan load nahi hota: agli baar prompt khulne par.
+    _ad = null;
+    _loadedAt = null;
+    availability.value = null;
 
     final result = Completer<bool>();
     var earned = false;
@@ -460,9 +556,9 @@ class RewardedManager {
   }
 }
 
-/// Ek line mein foreground par saare fullscreen preloaders ko jagane ke liye.
+/// Ek line mein foreground par fullscreen preloaders ko jagane ke liye.
+/// Rewarded yahan nahi: wo sirf unlock prompt par load hota hai.
 Future<void> refreshFullscreenPreloaders() async {
   await AppOpenManager.instance._restartIfNeeded();
   await InterstitialManager.instance.refresh();
-  await RewardedManager.instance.refresh();
 }

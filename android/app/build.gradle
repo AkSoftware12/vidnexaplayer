@@ -157,6 +157,12 @@ dependencies {
     implementation 'com.google.android.play:review:2.0.1'
     implementation 'com.google.android.play:review-ktx:2.0.1'
     implementation "androidx.documentfile:documentfile:1.0.1"
+    // Clip / audio export in the 4K player (MediaToolsPlugin). Pinned to the
+    // media3 version just_audio is built against (1.4.1): a newer Transformer
+    // would drag media3-exoplayer forward with it and just_audio's calls into
+    // ExoPlayer would fail at runtime.
+    implementation "androidx.media3:media3-transformer:1.4.1"
+    implementation "androidx.media3:media3-effect:1.4.1"
     // local_auth (vault fingerprint unlock) needs Theme.AppCompat on the
     // launch/normal themes, or BiometricPrompt crashes on Android 8 and below.
     implementation "androidx.appcompat:appcompat:1.7.0"

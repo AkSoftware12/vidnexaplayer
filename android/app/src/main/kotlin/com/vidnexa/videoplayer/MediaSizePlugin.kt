@@ -33,7 +33,9 @@ class MediaSizePlugin(
     private var channel: MethodChannel? = MethodChannel(messenger, CHANNEL).apply {
         setMethodCallHandler { call, result ->
             when (call.method) {
-                "imageSizes" -> result.success(imageSizes())
+                // A cursor over the whole library: off the main thread so a
+                // large gallery does not stall the UI while it is read.
+                "imageSizes" -> PluginWorker.run(result, "media_size_failed") { imageSizes() }
                 else -> result.notImplemented()
             }
         }

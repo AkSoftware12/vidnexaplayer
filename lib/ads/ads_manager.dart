@@ -7,6 +7,7 @@
 
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/widgets.dart';
 import 'package:google_mobile_ads/google_mobile_ads.dart';
 
@@ -29,10 +30,21 @@ class AdsManager {
   static Completer<void>? _initCompleter;
   static bool _foregroundHooked = false;
 
+  /// App Open preloader abhi start nahi hua kyunki app "Open with" se seedha
+  /// video par khuli thi. [AdRouteObserver] player band hone par start karta hai.
+  static bool _appOpenDeferred = false;
+
   /// Kai baar call karna safe hai.
   /// [remoteConfig] = Firebase Remote Config se aaya JSON (optional).
-  static Future<void> init({Map<String, dynamic>? remoteConfig}) {
+  /// [deferAppOpen] = app "Open with" se video chalane ke liye khuli: splash
+  /// par App Open dikhna nahi hai, to abhi load bhi mat karo. Aksar user video
+  /// dekh ke app band kar deta hai, aur wo ad bekaar jaata.
+  static Future<void> init({
+    Map<String, dynamic>? remoteConfig,
+    bool deferAppOpen = false,
+  }) {
     if (_initCompleter != null) return _initCompleter!.future;
+    _appOpenDeferred = deferAppOpen;
     final completer = Completer<void>();
     _initCompleter = completer;
     _doInit(remoteConfig).whenComplete(completer.complete);
@@ -46,10 +58,29 @@ class AdsManager {
       return;
     }
 
+    // 0) Wait for a real Activity.
+    //
+    // audio_service starts this same engine — main(), splash and all — from
+    // its MediaBrowserService when the system binds to it with the app
+    // closed (media controls, Bluetooth). With no Activity, the consent
+    // update fails ("called before plugin has been registered to an
+    // activity"), the code below took that as "no consent" and ads stayed
+    // off for the whole session; and banner/native would have been loaded on
+    // the application context, which never draws once the Activity attaches.
+    // The user then opens the app (a notification tap, the launcher) into
+    // this already-running engine and sees no banner or native ads.
+    //
+    // The splash awaits init(), so it simply waits here unseen and carries
+    // on — App Open included — when the user actually opens the app.
+    await _waitForActivity();
+
     // 1) Consent (EU/UK users ke liye zaroori). Fail ho to bhi aage badho.
     await _gatherConsent();
     if (!await ConsentInformation.instance.canRequestAds()) {
       Ads.log('Manager', 'Consent nahi mila: ads off');
+      // A failed update (offline, say) is not a refusal: try again the
+      // next time the app comes to the front.
+      _retryOnNextResume();
       return;
     }
 
@@ -64,10 +95,10 @@ class AdsManager {
     Ads.sdkReady = true;
     Ads.log('Manager', 'SDK initialized');
 
-    // 3) Sab kuch pehle se load karo
-    await AppOpenManager.instance.start();
+    // 3) Jo jaldi dikh sakta hai, wahi pehle se load karo. Rewarded yahan
+    // nahi: wo unlock prompt khulne par load hota hai.
+    if (!_appOpenDeferred) await AppOpenManager.instance.start();
     await InterstitialManager.instance.start();
-    await RewardedManager.instance.start();
     // Every native slot in this app uses the small template.
     ViewAdPools.fillAll(nativeTypes: const [TemplateType.small]);
 
@@ -76,10 +107,49 @@ class AdsManager {
     AppOpenManager.instance.listenAppForeground();
   }
 
+  /// Completes once the engine has a resumed Activity. Immediate in a normal
+  /// launch; in a headless boot it waits for the user to open the app.
+  static Future<void> _waitForActivity() async {
+    if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) return;
+    Ads.log('Manager', 'No Activity yet (${WidgetsBinding.instance.lifecycleState}), waiting');
+    final resumed = Completer<void>();
+    final listener = AppLifecycleListener(onResume: () {
+      if (!resumed.isCompleted) resumed.complete();
+    });
+    // The state may have flipped between the check and the listener.
+    if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
+      resumed.complete();
+    }
+    await resumed.future;
+    listener.dispose();
+  }
+
+  static AppLifecycleListener? _retryListener;
+
+  static void _retryOnNextResume() {
+    if (_retryListener != null) return;
+    _retryListener = AppLifecycleListener(onResume: () {
+      _retryListener?.dispose();
+      _retryListener = null;
+      _restartInitIfNeeded();
+    });
+  }
+
   static Future<void> _gatherConsent() {
     final done = Completer<void>();
+    // Testing the EU form from India: build with --dart-define=UMP_EEA=true
+    // on a device listed in AdConfig.testDeviceIds. Never on in release.
+    const forceEea = bool.fromEnvironment('UMP_EEA');
+    final params = (kDebugMode && forceEea)
+        ? ConsentRequestParameters(
+            consentDebugSettings: ConsentDebugSettings(
+              debugGeography: DebugGeography.debugGeographyEea,
+              testIdentifiers: Ads.config.testDeviceIds,
+            ),
+          )
+        : ConsentRequestParameters();
     ConsentInformation.instance.requestConsentInfoUpdate(
-      ConsentRequestParameters(),
+      params,
       () async {
         await ConsentForm.loadAndShowConsentFormIfRequired((FormError? error) {
           if (error != null) Ads.log('Consent', 'Form error: ${error.message}');
@@ -107,11 +177,25 @@ class AdsManager {
   static void setPremium(bool premium) {
     if (Ads.config.isPremium == premium) return;
     Ads.config.isPremium = premium;
+    Ads.premiumChanged.value++;
     if (premium) {
       for (final p in NativeAdPool.all) {
         p.disposeAll();
       }
       BannerAdPool.instance.disposeAll();
+      // Hiding isn't enough: the preloaders refill their buffers on their
+      // own, which would keep sending ad requests for a paying user.
+      unawaited(AppOpenManager.instance.stop());
+      unawaited(InterstitialManager.instance.stop());
+      unawaited(RewardedManager.instance.stop());
+      return;
+    }
+    // Premium lapsed after the stack had already started: bring the
+    // preloaders and pools back that the purchase stopped.
+    if (_initialized) {
+      unawaited(AppOpenManager.instance.start());
+      unawaited(InterstitialManager.instance.start());
+      ViewAdPools.fillAll(nativeTypes: const [TemplateType.small]);
       return;
     }
     // Premium lapsed. If the stack never started (user was premium at launch),
@@ -170,6 +254,14 @@ class AdRouteObserver extends NavigatorObserver {
   @override
   void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) {
     if (route is PageRoute) _set(previousRoute);
+    // "Open with" wala video band karke user app mein aaya: ab App Open ka
+    // agla foreground par kaam hai, to ab load karo.
+    if (AdsManager._appOpenDeferred &&
+        Ads.sdkReady &&
+        route.settings.name == 'VideoPlayerScreen') {
+      AdsManager._appOpenDeferred = false;
+      unawaited(AppOpenManager.instance.start());
+    }
   }
 
   @override

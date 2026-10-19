@@ -1,3 +1,4 @@
+export 'package:videoplayer/features/gallery/domain/entities/gallery_kind.dart';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -7,6 +8,7 @@ import '../entities/duplicate_group.dart';
 import '../entities/gallery_permission.dart';
 import '../entities/gallery_query.dart';
 import '../entities/junk_bucket.dart';
+import '../entities/gallery_kind.dart';
 import '../entities/photo_album.dart';
 import '../entities/photo_entity.dart';
 import '../entities/photo_filter.dart';
@@ -27,17 +29,24 @@ abstract class GalleryRepository {
 
   /// Device albums, largest first. Excludes the synthetic "all" container,
   /// which backs the Photos tab instead.
-  Future<List<PhotoAlbum>> loadAlbums();
+  ///
+  /// [kind] is images-only unless a browsing surface asks for videos too —
+  /// see [GalleryKind].
+  Future<List<PhotoAlbum>> loadAlbums({GalleryKind kind = GalleryKind.images});
 
   /// Total photos in [albumId], or in the whole library when it is null.
-  Future<int> photoCount({String? albumId});
+  Future<int> photoCount({String? albumId, GalleryKind kind = GalleryKind.images});
 
   /// One page of photos, newest first. [albumId] null reads the whole library.
   Future<List<PhotoEntity>> loadPhotos({
     String? albumId,
     required int offset,
     required int limit,
+    GalleryKind kind = GalleryKind.images,
   });
+
+  /// Items by id, newest first, skipping deleted ones (Favourites).
+  Future<List<PhotoEntity>> loadByIds(List<String> ids);
 
   /// Every photo on the device, metadata only. Used by the tools, which start
   /// from the whole library rather than from a scroll position.
@@ -47,6 +56,11 @@ abstract class GalleryRepository {
   /// Returns null when the asset has no renderable thumbnail (deleted, or
   /// cloud-only and not downloaded).
   Future<Uint8List?> thumbnail(String photoId, int pixelSize);
+
+  /// The bytes [thumbnail] would return if they are already cached, else null.
+  /// Synchronous, so a page opening on a photo the grid just showed can paint
+  /// it on its first frame instead of waiting a frame for a future.
+  Uint8List? cachedThumbnail(String photoId, int pixelSize);
 
   /// The backing file, for full-resolution viewing and sharing. Null when the
   /// asset exists in MediaStore but has no local file.

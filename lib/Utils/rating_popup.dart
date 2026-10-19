@@ -15,50 +15,43 @@ import 'package:videoplayer/ads/ads_manager.dart';
 /// gating, which Google's rating guidelines forbid. The system sheet shown
 /// here asks nothing first and treats every rating the same.
 ///
-/// Timing state is persisted in SharedPreferences. Play also applies its own
-/// quota and may silently decide not to show the sheet, so a call here is a
-/// request, not a guarantee — there is deliberately no UI of our own around it.
+/// Asked for every time the app opens to Home (once per session). Whether
+/// it actually appears is Play's decision, not ours: the API never tells the
+/// app whether the user has rated, but Play does not show the sheet again to
+/// someone who already reviewed the app, and it rate-limits it for everyone
+/// else. So a call here is a request, not a guarantee — there is
+/// deliberately no UI of our own around it.
 class RatingPopup {
   RatingPopup._();
 
-  // ---- Config ----
-  static const int minLaunches = 5;
-  static const int coolDownDays = 30;
   static const String playStoreUrl =
       'https://play.google.com/store/apps/details?id=com.vidnexa.videoplayer';
 
-  // ---- Persisted keys ----
-  static const String _kLaunchCount = 'rating_launch_count';
-  static const String _kLastShownMs = 'rating_last_shown_ms';
+  /// Counters from the old 5-launches / 30-day gate; no longer read.
+  static const List<String> _legacyKeys = [
+    'rating_launch_count',
+    'rating_last_shown_ms',
+  ];
 
   static bool _requestedThisSession = false;
 
-  /// Call once per app open.
+  /// Call when Home opens. Requests the review sheet once per app session.
   static Future<void> onAppOpen(BuildContext context) async {
     if (_requestedThisSession) return;
+    _requestedThisSession = true;
 
-    final SharedPreferences prefs;
     try {
-      prefs = await SharedPreferences.getInstance();
-    } catch (_) {
-      return;
-    }
-
-    final nowMs = DateTime.now().millisecondsSinceEpoch;
-    final launchCount = (prefs.getInt(_kLaunchCount) ?? 0) + 1;
-    await prefs.setInt(_kLaunchCount, launchCount);
-
-    final lastShownMs = prefs.getInt(_kLastShownMs) ?? 0;
-    final cooldownOver = lastShownMs == 0 ||
-        nowMs - lastShownMs >= const Duration(days: coolDownDays).inMilliseconds;
-    if (launchCount < minLaunches || !cooldownOver) return;
+      final prefs = await SharedPreferences.getInstance();
+      for (final key in _legacyKeys) {
+        if (prefs.containsKey(key)) await prefs.remove(key);
+      }
+    } catch (_) {}
 
     try {
       final review = InAppReview.instance;
       if (!await review.isAvailable()) return;
-      _requestedThisSession = true;
-      await prefs.setInt(_kLastShownMs, nowMs);
-      await prefs.setInt(_kLaunchCount, 0);
+      // The sheet is an overlay Activity; returning from it is not a real
+      // trip to the background.
       AdsManager.skipNextAppOpen();
       await review.requestReview();
     } catch (e) {

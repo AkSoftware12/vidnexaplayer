@@ -35,7 +35,10 @@ class CustomVideoAppBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final lang = context.watch<LocaleProvider>().locale.languageCode;
     String t(String key) => VideoStrings.t(lang, key);
-    final barH = isLandscape ? 46.h : 45.h;
+    // Landscape uses fixed logical sizes: ScreenUtil's .h/.sp scale with the
+    // landscape screen's short height / long width, which shrank the bar and
+    // forced the title down to an unreadable 5.sp.
+    final barH = isLandscape ? 52.0 : 45.h;
 
     return ClipRRect(
       child: BackdropFilter(
@@ -78,7 +81,7 @@ class CustomVideoAppBar extends StatelessWidget {
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                           color: Colors.white,
-                          fontSize: isLandscape ? 5.sp : 12.sp,
+                          fontSize: isLandscape ? 15 : 12.sp,
                           fontWeight: FontWeight.w800,
                           letterSpacing: 0.2,
                         ),
@@ -90,7 +93,7 @@ class CustomVideoAppBar extends StatelessWidget {
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                           color: Colors.white.withValues(alpha:0.62),
-                          fontSize: isLandscape ? 4.sp : 11.sp,
+                          fontSize: isLandscape ? 12 : 11.sp,
                           fontWeight: FontWeight.w600,
                         ),
                       ),

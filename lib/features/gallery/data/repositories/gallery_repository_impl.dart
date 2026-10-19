@@ -107,19 +107,24 @@ class GalleryRepositoryImpl implements GalleryRepository {
   Future<GalleryPermission> ensurePermission() => _assets.ensurePermission();
 
   @override
-  Future<List<PhotoAlbum>> loadAlbums() => _assets.loadAlbums();
+  Future<List<PhotoAlbum>> loadAlbums({GalleryKind kind = GalleryKind.images}) =>
+      _assets.loadAlbums(kind: kind);
 
   @override
-  Future<int> photoCount({String? albumId}) =>
-      _assets.photoCount(albumId: albumId);
+  Future<int> photoCount({String? albumId, GalleryKind kind = GalleryKind.images}) =>
+      _assets.photoCount(albumId: albumId, kind: kind);
 
   @override
   Future<List<PhotoEntity>> loadPhotos({
     String? albumId,
     required int offset,
     required int limit,
+    GalleryKind kind = GalleryKind.images,
   }) =>
-      _assets.loadPhotos(albumId: albumId, offset: offset, limit: limit);
+      _assets.loadPhotos(albumId: albumId, offset: offset, limit: limit, kind: kind);
+
+  @override
+  Future<List<PhotoEntity>> loadByIds(List<String> ids) => _assets.loadByIds(ids);
 
   @override
   Future<List<PhotoEntity>> allPhotos() async {
@@ -256,6 +261,10 @@ class GalleryRepositoryImpl implements GalleryRepository {
   @override
   Future<Uint8List?> thumbnail(String photoId, int pixelSize) =>
       _assets.thumbnail(photoId, pixelSize);
+
+  @override
+  Uint8List? cachedThumbnail(String photoId, int pixelSize) =>
+      _assets.cachedThumbnail(photoId, pixelSize);
 
   @override
   Future<File?> originalFile(String photoId) => _assets.originalFile(photoId);

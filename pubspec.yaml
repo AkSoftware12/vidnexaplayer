@@ -2,7 +2,7 @@ name: videoplayer
 description: "A new Flutter project."
 publish_to: 'none'
 
-version: 1.0.35+35
+version: 1.0.36+36
 
 environment:
   sdk: ^3.13.0
@@ -40,7 +40,6 @@ dependencies:
   google_fonts: ^6.2.1
   flutter_svg: ^2.2.0
   fluttertoast: ^8.2.12
-  flutter_colorpicker: ^1.1.0
   cached_network_image: ^4.0.2
   carousel_slider: ^5.1.1
   photo_manager: ^3.7.1

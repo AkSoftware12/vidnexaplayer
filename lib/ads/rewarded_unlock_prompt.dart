@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:provider/provider.dart';
@@ -39,9 +40,10 @@ Future<bool> ensureRewardedUnlock(
   if (await unlocks.isUnlocked(feature)) return true;
   if (!context.mounted) return false;
 
+  // The ad is requested only now, when someone actually asks for the unlock;
+  // the sheet's button waits for it while the user reads.
   final manager = RewardedManager.instance;
-  final ready = await manager.isReady();
-  if (!context.mounted) return false;
+  manager.prepare();
 
   final lang = context.read<LocaleProvider>().locale.languageCode;
   final messenger = ScaffoldMessenger.of(context);
@@ -56,7 +58,7 @@ Future<bool> ensureRewardedUnlock(
       bodyKey: bodyKey,
       preview: preview,
       minutes: RewardedUnlock.windowFor(feature).inMinutes,
-      adReady: ready,
+      availability: manager.availability,
       onDecline: () => Navigator.pop(sheetContext, false),
       onAccept: () => Navigator.pop(sheetContext, true),
     ),
@@ -103,7 +105,7 @@ class _RewardedSheet extends StatelessWidget {
     required this.onDecline,
     this.preview,
     required this.minutes,
-    required this.adReady,
+    required this.availability,
   });
 
   final String lang;
@@ -117,9 +119,10 @@ class _RewardedSheet extends StatelessWidget {
   /// Length of the unlock window this ad buys, for the body text.
   final int minutes;
 
-  /// Whether a rewarded ad is loaded. The "Watch ad" button is disabled
-  /// without one, rather than promising an ad we can't show.
-  final bool adReady;
+  /// Whether a rewarded ad is loaded: null while it loads, true when ready,
+  /// false when none came. The "Watch ad" button is disabled without one,
+  /// rather than promising an ad we can't show.
+  final ValueListenable<bool?> availability;
   final VoidCallback onAccept;
   final VoidCallback onDecline;
 
@@ -184,7 +187,12 @@ class _RewardedSheet extends StatelessWidget {
                 color: AppPalette.textB,
               ),
             ),
-            if (!adReady) ...[
+            ValueListenableBuilder<bool?>(
+              valueListenable: availability,
+              builder: (context, state, _) => Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+            if (state == false) ...[
               SizedBox(height: 8.sp),
               Text(
                 MiscStrings.t(lang, 'rewarded_unavailable'),
@@ -210,7 +218,7 @@ class _RewardedSheet extends StatelessWidget {
                 ),
                 SizedBox(width: 6.sp),
                 ElevatedButton.icon(
-                  onPressed: adReady ? onAccept : null,
+                  onPressed: state == true ? onAccept : null,
                   style: ElevatedButton.styleFrom(
                     backgroundColor: accent,
                     foregroundColor: Colors.white,
@@ -223,7 +231,18 @@ class _RewardedSheet extends StatelessWidget {
                       borderRadius: BorderRadius.circular(30.sp),
                     ),
                   ),
-                  icon: Icon(Icons.smart_display_outlined, size: 17.sp),
+                  // Spinner while the ad loads (it is requested when this
+                  // sheet opens), so the button doesn't read as broken.
+                  icon: state == null
+                      ? SizedBox(
+                          width: 15.sp,
+                          height: 15.sp,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: AppPalette.textS,
+                          ),
+                        )
+                      : Icon(Icons.smart_display_outlined, size: 17.sp),
                   label: Text(
                     MiscStrings.t(lang, 'rewarded_watch'),
                     style: TextStyle(fontFamily: 'Poppins', fontSize: 12.sp,
@@ -232,6 +251,9 @@ class _RewardedSheet extends StatelessWidget {
                   ),
                 ),
               ],
+            ),
+                ],
+              ),
             ),
           ],
         ),

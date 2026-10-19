@@ -9,6 +9,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../AudioServiceInit/audio_service_init.dart';
 import '../BackgroundAudioHandler/background_audio_handler.dart';
+import '../MusicLibrary/music_library_store.dart';
 import '../../features/playback/playback_coordinator.dart';
 
 class GlobalAudioController {
@@ -55,8 +56,36 @@ class GlobalAudioController {
   StreamSubscription<List<MediaItem>>? _queueSub;
   StreamSubscription<dynamic>? _customSub;
   StreamSubscription<PlaybackState>? _pbSub;
+  StreamSubscription<MediaItem?>? _itemSub;
+  StreamSubscription<PositionDiscontinuity>? _advanceSub;
+
+  /// Where the current queue came from ("All songs", "Favourites", …), shown
+  /// as "Playing from" on the full player. Empty when the caller didn't say.
+  final ValueNotifier<String> queueSource = ValueNotifier<String>('');
+
+  /// When off, playback pauses at the end of each track instead of moving on.
+  final ValueNotifier<bool> autoplay = ValueNotifier<bool>(true);
+
+  String? _lastCountedId;
 
   void _bindStreams() {
+    // Play counts feed the Library's "Most played".
+    _itemSub = handler.mediaItem.listen((item) {
+      final id = item?.id;
+      if (id == null || id == _lastCountedId) return;
+      _lastCountedId = id;
+      final songId = int.tryParse(id);
+      if (songId != null) {
+        unawaited(MusicLibraryStore.instance.recordPlay(songId));
+      }
+    });
+
+    _advanceSub = player.positionDiscontinuityStream.listen((d) {
+      if (d.reason != PositionDiscontinuityReason.autoAdvance) return;
+      if (autoplay.value || player.loopMode == LoopMode.one) return;
+      unawaited(handler.pause());
+    });
+
     _indexSub = player.currentIndexStream.listen((i) {
       if (i != null) currentIndex.value = i;
     });
@@ -187,8 +216,10 @@ class GlobalAudioController {
   /// queries plus 2000 temp files, i.e. a guaranteed ANR / OOM.
   static const int _artworkPrefetchRadius = 3;
 
-  Future<void> playSongs(List<SongModel> songs, int index) async {
+  Future<void> playSongs(List<SongModel> songs, int index,
+      {String source = ''}) async {
     if (songs.isEmpty) return;
+    queueSource.value = source;
 
     final mediaItems = <MediaItem>[];
     final sources = <AudioSource>[];
@@ -281,6 +312,39 @@ class GlobalAudioController {
     }
   }
 
+  /// Removes the track at [index] from the queue, keeping [currentSongs]
+  /// aligned when it mirrors the queue.
+  Future<void> removeFromQueue(int index) async {
+    final aligned = currentSongs.value.length == handler.queue.value.length;
+    await handler.removeTrack(index);
+    if (aligned && index < currentSongs.value.length) {
+      currentSongs.value = List<SongModel>.from(currentSongs.value)
+        ..removeAt(index);
+    }
+  }
+
+  /// Drag-to-reorder on the queue screen.
+  Future<void> moveInQueue(int from, int to) async {
+    final aligned = currentSongs.value.length == handler.queue.value.length;
+    await handler.moveTrack(from, to);
+    if (aligned) {
+      final songs = List<SongModel>.from(currentSongs.value);
+      songs.insert(to, songs.removeAt(from));
+      currentSongs.value = songs;
+    }
+  }
+
+  /// Empties "Up next", leaving only the playing track.
+  Future<void> clearUpcoming() async {
+    final index = player.currentIndex ?? currentIndex.value;
+    final aligned = currentSongs.value.length == handler.queue.value.length;
+    await handler.keepOnly(index);
+    if (aligned && index < currentSongs.value.length) {
+      currentSongs.value = [currentSongs.value[index]];
+    }
+    currentIndex.value = 0;
+  }
+
   Future<void> _prefetchArtwork(
     List<SongModel> songs,
     List<MediaItem> items,
@@ -344,6 +408,8 @@ class GlobalAudioController {
     await _stateSub?.cancel();
     await _queueSub?.cancel();
     await _customSub?.cancel();
+    await _itemSub?.cancel();
+    await _advanceSub?.cancel();
     _bound = false;
   }
 }

@@ -92,6 +92,17 @@
             android:name="com.google.android.gms.ads.APPLICATION_ID"
             android:value="ca-app-pub-6478840988045325~8601941258"/>
 
+        <!-- Turns off the "AdMob native ad validator" popup. The SDK shows it
+             over native ads on test traffic (debug builds and the test
+             devices in ad_units.dart) by adding a window from a layout
+             callback; when that fires after the Activity has gone, it throws
+             BadTokenException ("Unable to add window ... is your activity
+             running?") and takes the app down. It is a development aid only:
+             real users never see it. -->
+        <meta-data
+            android:name="com.google.android.gms.ads.flag.NATIVE_AD_DEBUGGER_ENABLED"
+            android:value="false" />
+
         <!-- Shown by VidnexaApplication when the install has no native
              libraries; see NativeLibsGuard for what that means.
 

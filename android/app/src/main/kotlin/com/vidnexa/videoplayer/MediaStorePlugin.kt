@@ -57,67 +57,72 @@ class MediaStorePlugin(
 
     private var channel: MethodChannel? = MethodChannel(messenger, CHANNEL).apply {
         setMethodCallHandler { call, result ->
-            try {
-                when (call.method) {
-                    "query" -> result.success(
-                        query(
-                            kind = call.argument<String>("kind") ?: "all",
-                            limit = call.argument<Int>("limit") ?: 0,
-                            volume = call.argument<String>("volume"),
-                        ),
-                    )
+            // Everything but "open" touches the disk or a cursor, so it runs on
+            // [PluginWorker]; inline, a folder scroll or a duplicate scan froze
+            // the UI thread for as long as the I/O took.
+            fun background(work: () -> Any?) =
+                PluginWorker.run(result, "mediastore_failed", work)
 
-                    "folders" -> result.success(folders(call.argument<String>("volume")))
+            when (call.method) {
+                "query" -> {
+                    val kind = call.argument<String>("kind") ?: "all"
+                    val limit = call.argument<Int>("limit") ?: 0
+                    val volume = call.argument<String>("volume")
+                    background { query(kind = kind, limit = limit, volume = volume) }
+                }
 
-                    "volumes" -> result.success(removableVolumes())
+                "folders" -> {
+                    val volume = call.argument<String>("volume")
+                    background { folders(volume) }
+                }
 
-                    "saveToShared" -> result.success(
-                        saveToShared(
-                            path = call.argument<String>("path"),
-                            name = call.argument<String>("name"),
-                        ),
-                    )
+                "volumes" -> background { removableVolumes() }
 
-                    "hashes" -> result.success(
-                        hashes(call.argument<List<String>>("uris") ?: emptyList()),
-                    )
+                "saveToShared" -> {
+                    val path = call.argument<String>("path")
+                    val name = call.argument<String>("name")
+                    background { saveToShared(path = path, name = name) }
+                }
 
-                    "open" -> result.success(
+                "hashes" -> {
+                    val uris = call.argument<List<String>>("uris") ?: emptyList()
+                    background { hashes(uris) }
+                }
+
+                // Starts an activity, so it stays on the main thread; it does
+                // no I/O beyond a type lookup.
+                "open" -> try {
+                    result.success(
                         openExternally(
                             uri = call.argument<String>("uri"),
                             mime = call.argument<String>("mime"),
                         ),
                     )
-
-                    "thumbnail" -> result.success(
-                        thumbnail(
-                            uri = call.argument<String>("uri"),
-                            size = call.argument<Int>("size") ?: 256,
-                        ),
-                    )
-
-                    // Off the main thread: a large PDF takes long enough to copy
-                    // that doing it inline would freeze the UI.
-                    "copyToCache" -> {
-                        val uri = call.argument<String>("uri")
-                        val name = call.argument<String>("name")
-                        val main = android.os.Handler(android.os.Looper.getMainLooper())
-                        Thread {
-                            val path = try {
-                                copyToCache(uri, name)
-                            } catch (t: Throwable) {
-                                Log.w(TAG, "copyToCache failed", t)
-                                null
-                            }
-                            main.post { result.success(path) }
-                        }.start()
-                    }
-
-                    else -> result.notImplemented()
+                } catch (t: Throwable) {
+                    Log.e(TAG, "open failed", t)
+                    result.error("mediastore_failed", t.message, null)
                 }
-            } catch (t: Throwable) {
-                Log.e(TAG, "${call.method} failed", t)
-                result.error("mediastore_failed", t.message, null)
+
+                "thumbnail" -> {
+                    val uri = call.argument<String>("uri")
+                    val size = call.argument<Int>("size") ?: 256
+                    background { thumbnail(uri = uri, size = size) }
+                }
+
+                "copyToCache" -> {
+                    val uri = call.argument<String>("uri")
+                    val name = call.argument<String>("name")
+                    background {
+                        try {
+                            copyToCache(uri, name)
+                        } catch (t: Throwable) {
+                            Log.w(TAG, "copyToCache failed", t)
+                            null
+                        }
+                    }
+                }
+
+                else -> result.notImplemented()
             }
         }
     }

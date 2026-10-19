@@ -47,10 +47,16 @@ class _PhotoThumbnailState extends State<PhotoThumbnail> {
   /// recycled onto a different photo mid-load.
   int _request = 0;
 
+  /// Whether the bytes arrived after the first frame, and so should fade in.
+  /// A cache hit paints at once — fading tiles the user has already seen
+  /// would make scrolling back look like a reload.
+  bool _fadeIn = false;
+
   @override
   void initState() {
     super.initState();
-    _load();
+    _bytes = widget.repository.cachedThumbnail(widget.photoId, widget.pixelSize);
+    if (_bytes == null) _load();
   }
 
   @override
@@ -58,8 +64,16 @@ class _PhotoThumbnailState extends State<PhotoThumbnail> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.photoId != widget.photoId ||
         oldWidget.pixelSize != widget.pixelSize) {
-      _bytes = null;
       _failed = false;
+      _fadeIn = false;
+      // A density change keeps the old bytes up until the sharper ones land,
+      // instead of blanking every tile.
+      final cached = widget.repository.cachedThumbnail(widget.photoId, widget.pixelSize);
+      if (cached != null) {
+        _bytes = cached;
+        return;
+      }
+      if (oldWidget.photoId != widget.photoId) _bytes = null;
       _load();
     }
   }
@@ -71,6 +85,7 @@ class _PhotoThumbnailState extends State<PhotoThumbnail> {
           await widget.repository.thumbnail(widget.photoId, widget.pixelSize);
       if (!mounted || request != _request) return;
       setState(() {
+        _fadeIn = _bytes == null;
         _bytes = bytes;
         _failed = bytes == null;
       });
@@ -84,13 +99,27 @@ class _PhotoThumbnailState extends State<PhotoThumbnail> {
   Widget build(BuildContext context) {
     final bytes = _bytes;
     if (bytes != null) {
-      return Image.memory(
+      final image = Image.memory(
         bytes,
         fit: widget.fit,
         width: double.infinity,
         height: double.infinity,
         gaplessPlayback: true,
         errorBuilder: (_, __, ___) => const _ThumbnailPlaceholder(broken: true),
+      );
+      if (!_fadeIn) return image;
+      return Stack(
+        fit: StackFit.expand,
+        children: [
+          const _ThumbnailPlaceholder(),
+          TweenAnimationBuilder<double>(
+            tween: Tween(begin: 0, end: 1),
+            duration: const Duration(milliseconds: 220),
+            curve: Curves.easeOut,
+            builder: (_, t, child) => Opacity(opacity: t, child: child),
+            child: image,
+          ),
+        ],
       );
     }
     return _ThumbnailPlaceholder(broken: _failed);

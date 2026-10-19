@@ -1,34 +1,29 @@
 import 'package:android_intent_plus/android_intent.dart';
-import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
-import 'package:flutter_svg/svg.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:videoplayer/features/gallery/presentation/pages/gallery_home_page.dart';
-import 'package:photo_manager/photo_manager.dart';
 import 'package:provider/provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'dart:io';
+
+import 'package:flutter/services.dart' show PlatformException;
 import 'package:flutter/foundation.dart' show kDebugMode;
 import '../../Billing/billing_service.dart';
 import '../../Billing/paywall_screen.dart';
 import '../../DarkMode/dark_mode.dart';
-import '../../DarkMode/theme_settings_section.dart';
-import '../../DarkMode/text_size_section.dart';
 import '../../Utils/app_palette.dart';
 import 'package:videoplayer/ads/ads_manager.dart';
 import '../../DeviceSpace/device_space.dart';
 import '../../LockScreen/LockScreen/lock_screen.dart';
 import '../../NetWork Stream/stream_video.dart';
-import '../../Notification/notification.dart';
 import '../../NotifyListeners/AppBar/app_bar_color.dart';
 import '../../NotifyListeners/LanguageProvider/language_picker_sheet.dart';
 import '../../NotifyListeners/LanguageProvider/language_provider.dart';
 import '../../WhatsNew/whats_new.dart';
-import '../../NotifyListeners/LanguageProvider/paywall_strings.dart';
 import '../../NotifyListeners/LanguageProvider/profile_strings.dart';
 import '../../NotifyListeners/UserData/user_data.dart';
 import '../../StatusSaverScreen/whatsapp_download.dart';
@@ -38,6 +33,9 @@ import '../../features/equalizer/domain/eq_models.dart';
 import '../../features/equalizer/presentation/equalizer_sheet.dart';
 import '../HomeBottomnavigation/home_bottomNavigation.dart';
 import '../../Notification/new_media_digest.dart';
+import '../../Notification/push_preference.dart';
+import '../../NotifyListeners/LanguageProvider/app_language.dart';
+import '../../DarkMode/accent_preset.dart';
 import '../../NotifyListeners/LanguageProvider/home_strings.dart';
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -57,8 +55,6 @@ class _T {
 
   // brand — deliberately constant in both themes
   static const Color accent    = Color(0xFFE8382C);
-  static const Color accentSoft= Color(0x18E8382C);
-  static const Color gold      = Color(0xFFFFB800);
 
   // text — theme-aware
   static Color get textH => AppPalette.textH;
@@ -78,10 +74,6 @@ class _T {
   // gradients
   static LinearGradient get redGrad => const LinearGradient(
     colors: [Color(0xFFE8382C), Color(0xFFFF5722)],
-    begin: Alignment.topLeft, end: Alignment.bottomRight,
-  );
-  static LinearGradient get goldGrad => const LinearGradient(
-    colors: [Color(0xFFFFB800), Color(0xFFFF8C00)],
     begin: Alignment.topLeft, end: Alignment.bottomRight,
   );
 
@@ -107,10 +99,6 @@ class _UserProfilePageState extends State<UserProfilePage> with TickerProviderSt
 
   final TextEditingController _nameController = TextEditingController();
   File? _pickedImage;
-  bool _isLoading = true;
-  int  _totalEntitiesCount = 0;
-  final int _sizePerPage = 50;
-  AssetPathEntity? _path;
 
   // Was a hardcoded 'v2.4.1' that never matched the actual installed build
   // (pubspec.yaml's real version). Filled in from the platform at runtime,
@@ -143,9 +131,6 @@ class _UserProfilePageState extends State<UserProfilePage> with TickerProviderSt
       }
     });
 
-    // ✅ FIX 4: Assets load in background — does NOT block screen
-    _requestAssets();
-
     _loadAppVersion();
   }
 
@@ -167,41 +152,34 @@ class _UserProfilePageState extends State<UserProfilePage> with TickerProviderSt
     super.dispose();
   }
 
-  Future<void> _requestAssets() async {
-    final ps = await PhotoManager.requestPermissionExtend();
-    if (!mounted) return;
-    if (!ps.hasAccess) {
-      // ✅ FIX 5: Only update state, no animation calls here
-      if (mounted) setState(() => _isLoading = false);
-      return;
-    }
-
-    final filter = FilterOptionGroup(
-      imageOption: const FilterOption(sizeConstraint: SizeConstraint(ignoreSize: true)),
-    );
-    final paths = await PhotoManager.getAssetPathList(onlyAll: true, filterOption: filter);
-    if (!mounted) return;
-    if (paths.isEmpty) {
-      if (mounted) setState(() => _isLoading = false);
-      return;
-    }
-
-    _path = paths.first;
-    _totalEntitiesCount = await _path!.assetCountAsync;
-    await _path!.getAssetListPaged(page: 0, size: _sizePerPage);
-    if (!mounted) return;
-
-    // ✅ FIX 6: Only update loading state — no animation forward here
-    setState(() => _isLoading = false);
-  }
+  /// True while the system picker is open. A second tap (the avatar and the
+  /// Camera/Gallery chips all call [_pickImage]) used to start another
+  /// request, which the plugin rejects with `already_active` — an uncaught
+  /// PlatformException that Crashlytics logged as fatal.
+  bool _picking = false;
 
   Future<void> _pickImage(StateSetter local, {ImageSource src = ImageSource.gallery}) async {
-    AdsManager.skipNextAppOpen();
-    final f = await ImagePicker().pickImage(source: src);
-    if (f == null) return;
-    final dir   = await getApplicationDocumentsDirectory();
-    final dest  = File('${dir.path}/profile_${DateTime.now().millisecondsSinceEpoch}.png');
-    final saved = await File(f.path).copy(dest.path);
+    if (_picking) return;
+    _picking = true;
+    final File saved;
+    try {
+      AdsManager.skipNextAppOpen();
+      final f = await ImagePicker().pickImage(source: src);
+      if (f == null) return;
+      final dir  = await getApplicationDocumentsDirectory();
+      final dest = File('${dir.path}/profile_${DateTime.now().millisecondsSinceEpoch}.png');
+      saved = await File(f.path).copy(dest.path);
+    } on PlatformException catch (e) {
+      // already_active, camera_access_denied, photo_access_denied, … — the
+      // user just stays on the sheet with the old picture.
+      debugPrint('Profile image pick failed: ${e.code} ${e.message}');
+      return;
+    } on FileSystemException catch (e) {
+      debugPrint('Profile image copy failed: $e');
+      return;
+    } finally {
+      _picking = false;
+    }
     // The Edit Profile sheet may have been dismissed while the picker/file
     // copy was still pending — `local` (its StatefulBuilder's StateSetter)
     // throws if called after the sheet's element is already gone.
@@ -386,68 +364,73 @@ class _UserProfilePageState extends State<UserProfilePage> with TickerProviderSt
 
     // ✅ FIX 8: Removed addPostFrameCallback from build() — moved to initState()
 
+    final accent = theme.isDark ? theme.accent.onDarkSeed : theme.accent.seed;
+    final premium = context.watch<BillingService>().isPremium;
+    String t(String key) => ProfileStrings.t(lang, key);
+
     return Scaffold(
       backgroundColor: AppPalette.surface,
       body: FadeTransition(
         opacity: _fadeAnim,
         child: SlideTransition(
           position: _slideAnim,
-          child: CustomScrollView(
-            slivers: [
-              // ── HERO SLIVER APP BAR ──────────────────────────────────
-              SliverAppBar(
-                expandedHeight: 120.sp,
-                automaticallyImplyLeading: false,
-                pinned: false,
-                elevation: 0,
-                flexibleSpace: FlexibleSpaceBar(
-                  background: _HeroBanner(
-                    user: user,
-                    pickedImage: _pickedImage,
-                    onEditTap: () => _openEditSheet(context, user),
-                  ),
-                ),
+          child: ListView(
+            padding: EdgeInsets.zero,
+            children: [
+              _ProfileHeader(
+                user: user,
+                pickedImage: _pickedImage,
+                headerColor: theme.accent.seed,
+                accent: accent,
+                onEdit: () => _openEditSheet(context, user),
               ),
+              Padding(
+                padding: EdgeInsets.symmetric(horizontal: 14.sp),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    SizedBox(height: 14.sp),
+                    const _QuickTiles(),
 
-              // ── BODY ─────────────────────────────────────────────────
-              SliverPadding(
-                padding: EdgeInsets.symmetric(horizontal: 10.sp),
-                sliver: SliverList(
-                  delegate: SliverChildListDelegate([
-                    SizedBox(height: 5.sp),
+                    _SectionTitle(t('profile_top_features')),
+                    const _TopFeatures(),
 
-                    _SectionHeader(title: ProfileStrings.t(lang, 'profile_quick_actions')),
-                    SizedBox(height: 10.sp),
-                    _QuickRow(isLoading: _isLoading, totalImages: _totalEntitiesCount),
-
-                    // Between two sections rather than at either end: the
-                    // bottom nav already pins a banner under this page, and
-                    // the settings tiles below are tap targets an ad has no
-                    // business sitting inside.
-                    //
-                    // The spacers are inside the premium check too: the card
-                    // itself collapses on its own, but leaving 18+15sp of
-                    // padding behind would still read as an unexplained gap
-                    // where the ad used to be.
-                    if (!context.watch<BillingService>().isPremium) ...[
-                      SizedBox(height: 18.sp),
+                    // Its own card between two sections, away from the tap
+                    // targets above and below; gone entirely for premium.
+                    if (!premium) ...[
+                      SizedBox(height: 16.sp),
                       const HybridAdSlot(templateType: TemplateType.small, padding: EdgeInsets.zero),
-                      SizedBox(height: 15.sp),
                     ],
 
-                    _SectionHeader(title: ProfileStrings.t(lang, 'profile_settings_more')),
-                    SizedBox(height: 10.sp),
-                    _SettingsCard(themeProvider: theme),
+                    SizedBox(height: 18.sp),
+                    _PremiumCard(premium: premium),
 
-                    SizedBox(height: 20.sp),
-                    Center(
-                      child: Text(
-                        _appVersion.isEmpty ? 'VIDNEXA' : 'VIDNEXA  v$_appVersion',
-                        style: _T.outfit(size: 10, color: _T.textS),
-                      ),
-                    ),
+                    _SectionTitle(t('profile_look_feel')),
+                    _LookAndFeel(accent: accent),
+
+                    _SectionTitle(t('profile_playback_alerts')),
+                    _PlaybackAlerts(accent: accent),
+
+                    SizedBox(height: 18.sp),
+                    _RateCard(accent: accent),
+
+                    // A second slot near the end, on its own between the
+                    // rating card and the help grid with clear space on both
+                    // sides, so neither the stars nor the help tiles sit
+                    // against it. Gone for premium.
+                    if (!premium) ...[
+                      SizedBox(height: 20.sp),
+                      const HybridAdSlot(templateType: TemplateType.small, padding: EdgeInsets.zero),
+                      SizedBox(height: 4.sp),
+                    ],
+
+                    _SectionTitle(t('profile_help_more')),
+                    const _HelpGrid(),
+
+                    SizedBox(height: 18.sp),
+                    _Footer(version: _appVersion, accent: accent),
                     SizedBox(height: 90.sp),
-                  ]),
+                  ],
                 ),
               ),
             ],
@@ -459,223 +442,244 @@ class _UserProfilePageState extends State<UserProfilePage> with TickerProviderSt
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-//  HERO BANNER
+//  HEADER — coloured band, title + share/bell, and the profile card
 // ─────────────────────────────────────────────────────────────────────────────
-class _HeroBanner extends StatelessWidget {
+class _ProfileHeader extends StatelessWidget {
   final UserModel user;
   final File? pickedImage;
-  final VoidCallback onEditTap;
-  const _HeroBanner({required this.user, required this.pickedImage, required this.onEditTap});
+  final Color headerColor;
+  final Color accent;
+  final VoidCallback onEdit;
+  const _ProfileHeader({
+    required this.user,
+    required this.pickedImage,
+    required this.headerColor,
+    required this.accent,
+    required this.onEdit,
+  });
 
   @override
   Widget build(BuildContext context) {
     final lang = context.watch<LocaleProvider>().locale.languageCode;
+    final premium = context.watch<BillingService>().isPremium;
+    String t(String key) => ProfileStrings.t(lang, key);
+    final top = MediaQuery.paddingOf(context).top;
+    // "No Name" is UserModel's placeholder for someone who never set one —
+    // greet them instead of showing it, or an "N" for an avatar.
+    final raw = user.name.trim();
+    final name = raw == 'No Name' ? '' : raw;
+
+    // No band or title row: the home shell's own bar is already above this
+    // page (with the bell), so the card starts the page directly.
     return Padding(
-      padding: const EdgeInsets.all(8.0),
-      child: Container(
-        decoration: BoxDecoration(
-          color: AppPalette.card,
-          borderRadius: const BorderRadius.all(Radius.circular(10)),
-          border: Border.all(color: AppPalette.border, width: 1),
-        ),
-        child: Stack(
-          children: [
-            Positioned(
-              bottom: 20, left: 16, right: 16,
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.center,
+          padding: EdgeInsets.fromLTRB(16.sp, top + 6.sp, 16.sp, 0),
+          child: Column(
+            children: [
+              // Card with the avatar sitting half over its top edge.
+              Stack(
+                alignment: Alignment.topCenter,
+                clipBehavior: Clip.none,
                 children: [
-                  // Avatar
-                  GestureDetector(
-                    onTap: onEditTap,
-                    child: Stack(
-                      alignment: Alignment.bottomRight,
-                      children: [
-                        Container(
-                          width: 80.sp, height: 80.sp,
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            border: Border.all(color:Colors.grey.shade300, width: 3),
-                            boxShadow: _T.accentShadow,
-                          ),
-                          child: ClipOval(
-                            child: pickedImage != null
-                                ? Image.file(pickedImage!, fit: BoxFit.cover)
-                                : user.imagePath != null
-                                ? Image.file(File(user.imagePath!), fit: BoxFit.cover)
-                                : Container(
-                              color: _T.surface,
-                              child: Icon(Icons.person, size: 38.sp, color: _T.textS),
-                            ),
-                          ),
-                        ),
-                        Container(
-                          padding: const EdgeInsets.all(6),
-                          decoration: BoxDecoration(
-                            gradient: _T.redGrad,
-                            shape: BoxShape.circle,
-                            boxShadow: _T.accentShadow,
-                          ),
-                          child: const Icon(Icons.edit, color: Colors.white, size: 11),
+                  Container(
+                    margin: EdgeInsets.only(top: 44.sp),
+                    padding: EdgeInsets.fromLTRB(16.sp, 52.sp, 16.sp, 18.sp),
+                    width: double.infinity,
+                    decoration: BoxDecoration(
+                      color: AppPalette.card,
+                      borderRadius: BorderRadius.circular(24),
+                      border: Border.all(color: _profileBlue, width: 1.6),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withValues(alpha: AppPalette.isDark ? 0.3 : 0.07),
+                          blurRadius: 18,
+                          offset: const Offset(0, 6),
                         ),
                       ],
                     ),
-                  ),
-                  SizedBox(width: 14.sp),
-                  // User info
-                  Expanded(
                     child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
                       children: [
                         Text(
-                          // `user.name` is non-nullable, so `?? 'Guest User'`
-                          // never fired — a user who had not set a name saw a
-                          // blank line instead of the placeholder.
-                          user.name.trim().isEmpty ? ProfileStrings.t(lang, 'profile_guest_user') : user.name,
-                          style: TextStyle(fontFamily: 'Outfit', fontSize: 17.sp, fontWeight: FontWeight.w700,
-                            color: _T.textH, letterSpacing: 0.5,
+                          name.isEmpty ? t('profile_hi_there') : name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontFamily: 'Poppins',
+                            fontSize: 19.sp,
+                            fontWeight: FontWeight.w700,
+                            color: AppPalette.textH,
                           ),
                         ),
-
-                        // Premium badge — only for someone who actually paid.
-                        //
-                        // This used to render unconditionally, so every free
-                        // user was labelled "PREMIUM MEMBER". Harmless while
-                        // nothing was for sale; now that the tile directly
-                        // below it sells premium, showing both at once tells
-                        // the user they already own what they are being asked
-                        // to buy.
-                        if (context.watch<BillingService>().isPremium) ...[
-                          SizedBox(height: 8.sp),
+                        // Only for someone who actually paid — a free user
+                        // labelled "premium" above an Upgrade card would be
+                        // told they own what they are being sold.
+                        if (premium) ...[
+                          SizedBox(height: 6.sp),
                           Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+                            padding: EdgeInsets.symmetric(horizontal: 10.sp, vertical: 4.sp),
                             decoration: BoxDecoration(
-                              color: _T.accentSoft,
-                              borderRadius: BorderRadius.circular(20),
-                              border: Border.all(color: _T.accent.withValues(alpha:0.3), width: 1),
+                              color: const Color(0xFFFEF3C7),
+                              borderRadius: BorderRadius.circular(999),
                             ),
                             child: Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
-                                const Icon(Icons.workspace_premium, color: _T.gold, size: 13),
-                                const SizedBox(width: 5),
+                                Icon(Icons.workspace_premium_rounded,
+                                    size: 13.sp, color: const Color(0xFFB45309)),
+                                SizedBox(width: 4.sp),
                                 Text(
-                                  ProfileStrings.t(lang, 'profile_premium_member'),
-                                  style: TextStyle(fontFamily: 'Outfit', fontSize: 10.sp, fontWeight: FontWeight.w700,
-                                    color: _T.accent, letterSpacing: 1.2,
+                                  t('profile_premium_member'),
+                                  style: TextStyle(
+                                    fontFamily: 'Poppins',
+                                    fontSize: 10.sp,
+                                    fontWeight: FontWeight.w700,
+                                    letterSpacing: 0.4,
+                                    color: const Color(0xFFB45309),
                                   ),
                                 ),
                               ],
                             ),
                           ),
                         ],
+                        SizedBox(height: 12.sp),
+                        OutlinedButton(
+                          onPressed: onEdit,
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: accent,
+                            side: BorderSide(color: accent, width: 1.4),
+                            shape: const StadiumBorder(),
+                            padding: EdgeInsets.symmetric(horizontal: 22.sp, vertical: 8.sp),
+                          ),
+                          child: Text(
+                            t('profile_edit_profile'),
+                            style: TextStyle(
+                              fontFamily: 'Poppins',
+                              fontSize: 13.sp,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  GestureDetector(
+                    onTap: onEdit,
+                    child: Stack(
+                      clipBehavior: Clip.none,
+                      children: [
+                        // Blue ring, a thin gap of card colour, then the picture.
+                        Container(
+                          width: 92.sp,
+                          height: 92.sp,
+                          padding: const EdgeInsets.all(3),
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: AppPalette.card,
+                            border: Border.all(color: _profileBlue, width: 3),
+                          ),
+                          child: ClipOval(
+                            child: ColoredBox(color: headerColor, child: _avatar(name)),
+                          ),
+                        ),
+                        Positioned(
+                          right: 2,
+                          bottom: 2,
+                          child: Container(
+                            width: 24.sp,
+                            height: 24.sp,
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFF97316),
+                              shape: BoxShape.circle,
+                              border: Border.all(color: AppPalette.card, width: 2),
+                            ),
+                            child: Icon(Icons.camera_alt_rounded, size: 12.sp, color: Colors.white),
+                          ),
+                        ),
                       ],
                     ),
                   ),
                 ],
               ),
-            ),
-          ],
-        ),
-      ),
+            ],
+          ),
     );
   }
+
+  /// The chosen picture, else the name's first letter on the accent.
+  Widget _avatar(String name) {
+    final file = pickedImage ?? (user.imagePath != null ? File(user.imagePath!) : null);
+    if (file != null) {
+      return Image.file(file, fit: BoxFit.cover,
+          errorBuilder: (_, __, ___) => _initial(name));
+    }
+    return _initial(name);
+  }
+
+  Widget _initial(String name) => Center(
+        child: name.isEmpty
+            ? Icon(Icons.person_rounded, size: 40.sp, color: Colors.white)
+            : Text(
+                name.characters.first.toUpperCase(),
+                style: TextStyle(
+                  fontFamily: 'Poppins',
+                  fontSize: 34.sp,
+                  fontWeight: FontWeight.w700,
+                  color: Colors.white,
+                ),
+              ),
+      );
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-//  SECTION HEADER
-// ─────────────────────────────────────────────────────────────────────────────
-class _SectionHeader extends StatelessWidget {
-  final String title;
-  const _SectionHeader({required this.title});
+/// The outline around the profile card and the avatar.
+const _profileBlue = Color(0xFF93C5FD);
 
-  @override
-  Widget build(BuildContext context) {
-    AppPalette.sync(context);
-    return Row(
-    children: [
-      Container(
-        width: 4, height: 18,
-        decoration: BoxDecoration(gradient: _T.redGrad, borderRadius: BorderRadius.circular(2)),
-      ),
-      const SizedBox(width: 10),
-      Text(title, style: _T.orbitron(size: 12, w: FontWeight.w700, color: _T.textH, spacing: 0.3)),
-    ],
+void _shareApp() {
+  AdsManager.skipNextAppOpen();
+  SharePlus.instance.share(
+    ShareParams(
+      text: 'Check out Vidnexa Video Player: https://play.google.com/store/apps/details?id=com.vidnexa.videoplayer',
+      subject: 'Download Vidnexa',
+    ),
   );
+}
+
+Future<void> _openUrl(String url) async {
+  final uri = Uri.parse(url);
+  if (await canLaunchUrl(uri)) {
+    AdsManager.skipNextAppOpen();
+    await launchUrl(uri, mode: LaunchMode.externalApplication);
   }
 }
 
+const _privacyUrl = 'https://vidnexaplayer.com/privacy-policy.html';
+const _termsUrl = 'https://vidnexaplayer.com/terms-of-use.html';
+
 // ─────────────────────────────────────────────────────────────────────────────
-//  QUICK ROW — Files, Gallery, Music, Private vault
+//  SHARED PIECES
 // ─────────────────────────────────────────────────────────────────────────────
-/// The four shortcuts, side by side in one row.
-///
-/// Replaces a scrolling "storage overview" strip and a separate quick-actions
-/// grid. Between them they showed sizes that were hard-coded strings
-/// ("3.2 GB", "124 GB"), and three tiles — Videos, Folders, Downloads, Add new
-/// — whose taps did nothing. The only number left is the photo count, which is
-/// real.
-class _QuickRow extends StatelessWidget {
-  final bool isLoading;
-  final int totalImages;
-  const _QuickRow({required this.isLoading, required this.totalImages});
+class _SectionTitle extends StatelessWidget {
+  final String text;
+  const _SectionTitle(this.text);
 
   @override
-  Widget build(BuildContext context) {
-    final lang = context.watch<LocaleProvider>().locale.languageCode;
-    String t(String key) => ProfileStrings.t(lang, key);
-
-    final cards = [
-      _QC(
-        icon: Icons.folder_rounded,
-        label: t('profile_files'),
-        grad: const [Color(0xFF1D4ED8), Color(0xFF3B82F6)],
-        feature: NewFeature.files,
-        onTap: () => _toTabOr(context, HomeBottomNavigation.filesTab,
-            () => MaterialPageRoute(builder: (_) => const DeviceSpaceScreen(), settings: const RouteSettings(name: 'DeviceSpaceScreen'))),
-      ),
-      _QC(
-        icon: Icons.photo_rounded,
-        label: t('profile_gallery'),
-        sub: isLoading ? null : '$totalImages',
-        isLoading: isLoading,
-        grad: const [Color(0xFFDC2626), Color(0xFFF87171)],
-        onTap: () => _toTabOr(context, HomeBottomNavigation.galleryTab,
-            () => MaterialPageRoute(builder: (_) => const GalleryHomePage(), settings: const RouteSettings(name: 'GalleryHomeScreen'))),
-      ),
-      _QC(
-        icon: Icons.music_note_rounded,
-        label: t('profile_music'),
-        grad: const [Color(0xFF7C3AED), Color(0xFFA78BFA)],
-        onTap: () => _toTabOr(context, HomeBottomNavigation.musicTab,
-            () => MaterialPageRoute(builder: (_) => const HomeBottomNavigation(bottomIndex: HomeBottomNavigation.musicTab), settings: const RouteSettings(name: 'OfflineMusicScreen'))),
-      ),
-      _QC(
-        icon: Icons.lock_rounded,
-        label: t('profile_private'),
-        sub: t('profile_vault'),
-        grad: const [Color(0xFF0F766E), Color(0xFF14B8A6)],
-        feature: NewFeature.vault,
-        onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const VaultScreen(), settings: const RouteSettings(name: 'VaultScreen'))),
-      ),
-    ];
-
-    // Equal shares of the width rather than fixed-width cards, so all four
-    // fit on any phone without the row scrolling.
-    return SizedBox(
-      height: 80.sp,
-      child: Row(
-        children: [
-          for (var i = 0; i < cards.length; i++) ...[
-            if (i > 0) const SizedBox(width: 10),
-            Expanded(child: _QuickCard(c: cards[i])),
-          ],
-        ],
-      ),
-    );
-  }
+  Widget build(BuildContext context) => Padding(
+        padding: EdgeInsets.fromLTRB(2.sp, 20.sp, 0, 10.sp),
+        child: Text(
+          text,
+          style: TextStyle(
+            fontFamily: 'Poppins',
+            fontSize: 15.sp,
+            fontWeight: FontWeight.w700,
+            color: AppPalette.textH,
+          ),
+        ),
+      );
 }
+
+BoxDecoration _cardBox({double radius = 20}) => BoxDecoration(
+      color: AppPalette.card,
+      borderRadius: BorderRadius.circular(radius),
+      border: Border.all(color: AppPalette.border),
+    );
 
 /// Switches the bottom bar to [tab] — Files, Gallery and Music are tabs of
 /// their own, so pushing them would stack a second copy over the bar. Pushes
@@ -685,78 +689,219 @@ void _toTabOr(BuildContext context, int tab, Route<void> Function() route) {
   Navigator.push(context, route());
 }
 
-class _QC {
-  final IconData icon;
-  final String label;
-  final String? sub;
-  final List<Color> grad;
-  final bool isLoading;
-  final VoidCallback onTap;
-
-  /// Shows a "NEW" pill on the card until this feature is visited.
-  final NewFeature? feature;
-  const _QC({required this.icon, required this.label, required this.grad,
-    required this.onTap, this.sub, this.isLoading = false, this.feature});
-}
-
-class _QuickCard extends StatelessWidget {
-  final _QC c;
-  const _QuickCard({required this.c});
+// ─────────────────────────────────────────────────────────────────────────────
+//  QUICK TILES — Files, Gallery, Music, Vault
+// ─────────────────────────────────────────────────────────────────────────────
+class _QuickTiles extends StatelessWidget {
+  const _QuickTiles();
 
   @override
-  Widget build(BuildContext context) => GestureDetector(
-    onTap: c.onTap,
-    child: Stack(
-      clipBehavior: Clip.none,
-      children: [
-        Positioned.fill(child: _body()),
-        if (c.feature != null)
-          Positioned(top: 5, right: 5, child: NewBadge(c.feature!, onDark: true)),
-      ],
-    ),
-  );
+  Widget build(BuildContext context) {
+    final lang = context.watch<LocaleProvider>().locale.languageCode;
+    String t(String key) => ProfileStrings.t(lang, key);
 
-  Widget _body() => Container(
-      decoration: BoxDecoration(
-        gradient: LinearGradient(colors: c.grad, begin: Alignment.topLeft, end: Alignment.bottomRight),
-        borderRadius: BorderRadius.circular(16),
-      ),
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Container(
-            width: 34.sp, height: 34.sp,
-            decoration: BoxDecoration(
-              color: Colors.white.withValues(alpha:0.2),
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: Icon(c.icon, color: Colors.white, size: 18.sp),
-          ),
-          SizedBox(height: 5.sp),
-          // Shrink rather than ellipsize: a quarter of the row is narrow, and
-          // "Thư viện" / "Kho bảo mật" came out as "Thư vi…".
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 4),
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
-              child: Text(c.label, textAlign: TextAlign.center, maxLines: 1,
-                  style: TextStyle(fontFamily: 'Outfit', fontSize: 10.sp, fontWeight: FontWeight.w700, color: Colors.white)),
-            ),
-          ),
-          if (c.isLoading)
-            const CupertinoActivityIndicator(radius: 6, color: Colors.white)
-          else if (c.sub != null)
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 4),
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
-                child: Text(c.sub!, maxLines: 1,
-                    style: TextStyle(fontFamily: 'Outfit', fontSize: 10.sp, color: Colors.white70)),
+    Widget tile({
+      required IconData icon,
+      required List<Color> colors,
+      required String label,
+      required VoidCallback onTap,
+    }) =>
+        Expanded(
+          child: Material(
+            color: AppPalette.card,
+            borderRadius: BorderRadius.circular(18),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(18),
+              onTap: onTap,
+              child: Ink(
+                decoration: _cardBox(radius: 18),
+                padding: EdgeInsets.symmetric(vertical: 12.sp),
+                child: Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    Center(
+                      child: Column(
+                        children: [
+                          Container(
+                            width: 42.sp,
+                            height: 42.sp,
+                            decoration: BoxDecoration(
+                              gradient: LinearGradient(
+                                colors: colors,
+                                begin: Alignment.topLeft,
+                                end: Alignment.bottomRight,
+                              ),
+                              borderRadius: BorderRadius.circular(13),
+                            ),
+                            child: Icon(icon, color: Colors.white, size: 21.sp),
+                          ),
+                          SizedBox(height: 7.sp),
+                          Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 4),
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(
+                                label,
+                                maxLines: 1,
+                                style: TextStyle(
+                                  fontFamily: 'Poppins',
+                                  fontSize: 11.5.sp,
+                                  fontWeight: FontWeight.w600,
+                                  color: AppPalette.textH,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
-        ],
-      ),
+          ),
+        );
+
+    return Row(
+      children: [
+        tile(
+          icon: Icons.folder_rounded,
+          colors: const [Color(0xFF2563EB), Color(0xFF60A5FA)],
+          label: t('profile_files'),
+          onTap: () => _toTabOr(context, HomeBottomNavigation.filesTab,
+              () => MaterialPageRoute(builder: (_) => const DeviceSpaceScreen(), settings: const RouteSettings(name: 'DeviceSpaceScreen'))),
+        ),
+        SizedBox(width: 10.sp),
+        tile(
+          icon: Icons.photo_rounded,
+          colors: const [Color(0xFFDC2626), Color(0xFFF87171)],
+          label: t('profile_gallery'),
+          onTap: () => _toTabOr(context, HomeBottomNavigation.galleryTab,
+              () => MaterialPageRoute(builder: (_) => const GalleryHomePage(), settings: const RouteSettings(name: 'GalleryHomeScreen'))),
+        ),
+        SizedBox(width: 10.sp),
+        tile(
+          icon: Icons.music_note_rounded,
+          colors: const [Color(0xFF7C3AED), Color(0xFFA78BFA)],
+          label: t('profile_music'),
+          onTap: () => _toTabOr(context, HomeBottomNavigation.musicTab,
+              () => MaterialPageRoute(builder: (_) => const HomeBottomNavigation(bottomIndex: HomeBottomNavigation.musicTab), settings: const RouteSettings(name: 'OfflineMusicScreen'))),
+        ),
+        SizedBox(width: 10.sp),
+        tile(
+          icon: Icons.lock_rounded,
+          colors: const [Color(0xFF059669), Color(0xFF34D399)],
+          label: t('profile_vault'),
+          onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const VaultScreen(), settings: const RouteSettings(name: 'VaultScreen'))),
+        ),
+      ],
     );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+//  TOP FEATURES — Stream, Status Saver, Screen Cast
+// ─────────────────────────────────────────────────────────────────────────────
+class _TopFeatures extends StatelessWidget {
+  const _TopFeatures();
+
+  @override
+  Widget build(BuildContext context) {
+    final lang = context.watch<LocaleProvider>().locale.languageCode;
+    String t(String key) => ProfileStrings.t(lang, key);
+
+    Widget card({
+      required IconData icon,
+      required Color color,
+      required String title,
+      required String sub,
+      required VoidCallback onTap,
+    }) {
+      final bg = color.withValues(alpha: AppPalette.isDark ? 0.18 : 0.09);
+      return Expanded(
+        child: Material(
+          color: bg,
+          borderRadius: BorderRadius.circular(18),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(18),
+            onTap: onTap,
+            child: Padding(
+              padding: EdgeInsets.all(11.sp),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Container(
+                        width: 34.sp,
+                        height: 34.sp,
+                        decoration: BoxDecoration(
+                          color: AppPalette.card,
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Icon(icon, color: color, size: 18.sp),
+                      ),
+                      const Spacer(),
+                    ],
+                  ),
+                  SizedBox(height: 14.sp),
+                  Text(
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontFamily: 'Poppins',
+                      fontSize: 12.5.sp,
+                      fontWeight: FontWeight.w700,
+                      color: AppPalette.isDark ? Color.lerp(color, Colors.white, 0.4) : color,
+                    ),
+                  ),
+                  Text(
+                    sub,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontFamily: 'Poppins', fontSize: 10.5.sp, color: AppPalette.textS),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Row(
+      children: [
+        card(
+          icon: Icons.cast_rounded,
+          color: const Color(0xFF2563EB),
+          title: t('profile_stream_title'),
+          sub: t('profile_stream_card_sub'),
+          onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const VideoPlayerStream(), settings: const RouteSettings(name: 'NetworkStreamScreen'))),
+        ),
+        SizedBox(width: 10.sp),
+        card(
+          icon: Icons.download_rounded,
+          color: const Color(0xFF16A34A),
+          title: t('profile_status_saver_title'),
+          sub: t('profile_status_card_sub'),
+          onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const StatusSaverHomePage(), settings: const RouteSettings(name: 'StatusSaverScreen'))),
+        ),
+        // Android only: it opens the system's own cast picker.
+        if (Platform.isAndroid) ...[
+          SizedBox(width: 10.sp),
+          card(
+            icon: Icons.connected_tv_rounded,
+            color: const Color(0xFF7C3AED),
+            title: t('profile_screen_cast_title'),
+            sub: t('profile_cast_card_sub'),
+            onTap: () => openCastSettings(context, lang),
+          ),
+        ],
+      ],
+    );
+  }
 }
 
 /// Opens Android's own Cast picker, which mirrors the whole screen.
@@ -769,7 +914,7 @@ class _QuickCard extends StatelessWidget {
 /// `CAST_SETTINGS` is not present on every OEM build, so a failure falls back
 /// to the general Settings screen, and a failure of *that* says so plainly
 /// instead of leaving the tap looking broken.
-Future<void> _openCastSettings(BuildContext context, String lang) async {
+Future<void> openCastSettings(BuildContext context, String lang) async {
   final messenger = ScaffoldMessenger.of(context);
 
   for (final action in const [
@@ -793,550 +938,874 @@ Future<void> _openCastSettings(BuildContext context, String lang) async {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-//  SETTINGS CARD
+//  LOOK & FEEL — theme, accent colour, text size
 // ─────────────────────────────────────────────────────────────────────────────
-class _SettingsCard extends StatelessWidget {
-  final ThemeProvider themeProvider;
-  const _SettingsCard({required this.themeProvider});
+class _LookAndFeel extends StatelessWidget {
+  final Color accent;
+  const _LookAndFeel({required this.accent});
+
+  static const _sizeKeys = [
+    'profile_text_size_small',
+    'profile_text_size_default',
+    'profile_text_size_large',
+    'profile_text_size_larger',
+  ];
 
   @override
   Widget build(BuildContext context) {
+    final theme = context.watch<ThemeProvider>();
     final lang = context.watch<LocaleProvider>().locale.languageCode;
     String t(String key) => ProfileStrings.t(lang, key);
+    final scaleIndex = ThemeProvider.textScales.indexOf(theme.textScale).clamp(0, 3);
+
     return Container(
-      decoration: BoxDecoration(
-        color: _T.white,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: Colors.grey.shade200, width: 1),
-      ),
+      decoration: _cardBox(),
+      padding: EdgeInsets.all(14.sp),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-
-          // ── FEATURES ─────────────────────────────────────────────────
-          _Sub(t('profile_section_features')),
-
-
-
-          // _Tile(icon: Icons.star_rounded,
-          //     iColor: const Color(0xFF0EA5E9), iBg: const Color(0xFFE0F2FE),
-          //     title: 'Rating App', sub: 'Play online videos & IPTV',
-          //     badge: _Badge(text: 'NEW', color: _T.accent),
-          //   onTap: () => RatingPopup.forceShow(context),
-          //
-          //
-          //
-          // ),
-
-          _Div(),
-          _Tile(icon: Icons.cast_rounded,
-              iColor: const Color(0xFF0EA5E9), iBg: const Color(0xFFE0F2FE),
-              title: t('profile_stream_title'), sub: t('profile_stream_sub'),
-              badge: const NewBadge(NewFeature.stream),
-              onTap: () {
-                Navigator.push(context, MaterialPageRoute(builder: (context) => const VideoPlayerStream(), settings: const RouteSettings(name: 'NetworkStreamScreen')));
-              }),
-          _Div(),
-
-          _Tile(icon: Icons.download_for_offline_rounded,
-              iColor: const Color(0xFF16A34A), iBg: const Color(0xFFDCFCE7),
-              title: t('profile_status_saver_title'), sub: t('profile_status_saver_sub'),
-              badge: _Badge(text: t('profile_badge_hot'), color: const Color(0xFFEA580C)),
-              onTap: () {
-                Navigator.push(context, MaterialPageRoute(builder: (context) => const StatusSaverHomePage(), settings: const RouteSettings(name: 'StatusSaverScreen')));
-              }),
-          _Div(),
-
-          // Android only: this opens the system's own cast picker, which has
-          // no counterpart on the other platforms this project builds for.
-          // Showing the row there would be a button that cannot do anything.
-          if (Platform.isAndroid) ...[
-            // Not `cast_rounded` in sky blue: the Stream row two above already
-            // uses exactly that icon and those two colours, and a list with
-            // the same badge twice reads as a duplicated row. The
-            // phone-to-screen glyph is also the more literal picture of what
-            // this does — mirror this device, rather than send a stream to it.
-            _Tile(icon: Icons.screen_share_rounded,
-                iColor: const Color(0xFF4F46E5), iBg: const Color(0xFFE0E7FF),
-                title: t('profile_screen_cast_title'),
-                sub: t('profile_screen_cast_sub'),
-                onTap: () => _openCastSettings(context, lang)),
-            _Div(),
-          ],
-
-          // _Tile(icon: Icons.style_rounded,
-          //     iColor: const Color(0xFF7C3AED), iBg: const Color(0xFFEDE9FE),
-          //     title: t('profile_themes_title'), sub: t('profile_themes_sub'),
-          //     onTap: () {}),
-
-          // ── PREFERENCES ───────────────────────────────────────────────
-          _Sub(t('profile_section_preferences')),
-
-          // Shared by the video player and the music player — one curve store,
-          // one set of profiles, reachable from here as well as from either
-          // player's quick-access sheet.
-          //
-          // The subtitle names the two states separately, because they ARE
-          // separate: turning the equalizer on for video leaves music alone.
-          // Without this the row could only say "on", which would be a lie
-          // half the time.
-          Builder(builder: (context) {
-            final effects = context.watch<AudioEffectsService>();
-            final video = effects.settingsFor(MediaType.video).enabled;
-            final music = effects.settingsFor(MediaType.music).enabled;
-            final anyOn = video || music;
-            return _Tile(
-                icon: Icons.graphic_eq_rounded,
-                iColor: anyOn ? const Color(0xFF16A34A) : const Color(0xFF0EA5E9),
-                iBg: anyOn ? const Color(0xFFDCFCE7) : const Color(0xFFE0F2FE),
-                title: EqStrings.t(lang, 'eq_title'),
-                sub: anyOn
-                    ? '${EqStrings.t(lang, 'eq_media_video')}: '
-                        '${EqStrings.t(lang, video ? 'eq_on' : 'eq_off')}'
-                        '  ·  ${EqStrings.t(lang, 'eq_media_music')}: '
-                        '${EqStrings.t(lang, music ? 'eq_on' : 'eq_off')}'
-                    : EqStrings.t(lang, 'eq_entry_sub'),
-                onTap: () => openEqualizerPage(context));
-          }),
-          _Div(),
-
-          _Tile(icon: Icons.notifications_none_rounded,
-              iColor: const Color(0xFF8B5CF6), iBg: const Color(0xFFF3E8FF),
-              title: t('profile_notifications_title'), sub: t('profile_notifications_sub'),
-              onTap: () => Navigator.push(context,
-                  MaterialPageRoute(builder: (_) => const NotificationScreen(), settings: const RouteSettings(name: 'NotificationScreen')))),
-          _Div(),
-
-          // The evening "new photos & videos today" reminder. Android only —
-          // it runs on WorkManager. A tap anywhere on the row flips the switch.
-          if (Platform.isAndroid) ...[
-            ValueListenableBuilder<bool>(
-              valueListenable: NewMediaDigest.enabled,
-              builder: (context, on, _) => GestureDetector(
-                // Debug builds only — see NewMediaDigest.debugRunNow.
-                onLongPress: kDebugMode ? NewMediaDigest.debugRunNow : null,
-                child: _Tile(
-                  icon: Icons.photo_library_outlined,
-                  iColor: const Color(0xFFDB2777), iBg: const Color(0xFFFCE7F3),
-                  title: HomeStrings.t(lang, 'new_media_setting_title'),
-                  sub: HomeStrings.t(lang, 'new_media_setting_sub'),
-                  trailing: Switch(
-                    value: on,
-                    onChanged: NewMediaDigest.setEnabled,
+          Row(
+            children: [
+              for (final (mode, key) in const [
+                (ThemeMode.light, 'profile_theme_light'),
+                (ThemeMode.dark, 'profile_theme_dark'),
+                (ThemeMode.system, 'profile_theme_system'),
+              ]) ...[
+                if (mode != ThemeMode.light) SizedBox(width: 10.sp),
+                Expanded(
+                  child: _ThemeOption(
+                    mode: mode,
+                    label: t(key),
+                    selected: theme.themeMode == mode,
+                    accent: accent,
+                    onTap: () => context.read<ThemeProvider>().setMode(mode),
                   ),
-                  onTap: () => NewMediaDigest.setEnabled(!on)),
+                ),
+              ],
+            ],
+          ),
+          SizedBox(height: 18.sp),
+          _rowLabel(t('profile_accent_colour'), trailing: theme.accent.label),
+          SizedBox(height: 10.sp),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              for (final preset in AccentPreset.values)
+                GestureDetector(
+                  onTap: () => context.read<ThemeProvider>().setAccent(preset),
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 180),
+                    width: 52.sp,
+                    height: 52.sp,
+                    padding: EdgeInsets.all(preset == theme.accent ? 3.sp : 0),
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      border: Border.all(
+                        color: preset == theme.accent ? preset.seed : Colors.transparent,
+                        width: 2,
+                      ),
+                    ),
+                    child: Container(
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        gradient: LinearGradient(
+                          colors: [preset.seed, Color.lerp(preset.seed, Colors.white, 0.25)!],
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                        ),
+                      ),
+                      child: preset == theme.accent
+                          ? Icon(Icons.check_rounded, color: Colors.white, size: 22.sp)
+                          : null,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          SizedBox(height: 18.sp),
+          Row(
+            children: [
+              Text(
+                t('profile_text_size_title'),
+                style: TextStyle(
+                  fontFamily: 'Poppins',
+                  fontSize: 13.sp,
+                  fontWeight: FontWeight.w600,
+                  color: AppPalette.textH,
+                ),
+              ),
+              const Spacer(),
+              Text(
+                t(_sizeKeys[scaleIndex]),
+                style: TextStyle(fontFamily: 'Poppins', fontSize: 12.sp, color: AppPalette.textS),
+              ),
+            ],
+          ),
+          SizedBox(height: 8.sp),
+          Container(
+            padding: EdgeInsets.symmetric(horizontal: 12.sp),
+            decoration: BoxDecoration(
+              color: AppPalette.surface,
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: Row(
+              children: [
+                Text('A',
+                    textScaler: TextScaler.noScaling,
+                    style: TextStyle(fontFamily: 'Poppins', fontSize: 12, fontWeight: FontWeight.w600, color: AppPalette.textB)),
+                Expanded(
+                  child: SliderTheme(
+                    data: SliderTheme.of(context).copyWith(
+                      trackHeight: 5,
+                      activeTrackColor: accent,
+                      inactiveTrackColor: accent.withValues(alpha: 0.18),
+                      thumbColor: accent,
+                      overlayColor: accent.withValues(alpha: 0.12),
+                      tickMarkShape: SliderTickMarkShape.noTickMark,
+                    ),
+                    child: Slider(
+                      value: scaleIndex.toDouble(),
+                      min: 0,
+                      max: (ThemeProvider.textScales.length - 1).toDouble(),
+                      divisions: ThemeProvider.textScales.length - 1,
+                      onChanged: (v) {
+                        WhatsNew.instance.markSeen(NewFeature.textSize);
+                        context.read<ThemeProvider>().setTextScale(ThemeProvider.textScales[v.round()]);
+                      },
+                    ),
+                  ),
+                ),
+                Text('A',
+                    textScaler: TextScaler.noScaling,
+                    style: TextStyle(fontFamily: 'Poppins', fontSize: 20, fontWeight: FontWeight.w700, color: AppPalette.textH)),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _rowLabel(String text, {String? trailing}) => Row(
+        children: [
+          Text(
+            text,
+            style: TextStyle(
+              fontFamily: 'Poppins',
+              fontSize: 13.sp,
+              fontWeight: FontWeight.w600,
+              color: AppPalette.textH,
+            ),
+          ),
+          const Spacer(),
+          if (trailing != null)
+            Text(trailing, style: TextStyle(fontFamily: 'Poppins', fontSize: 12.sp, color: AppPalette.textS)),
+        ],
+      );
+}
+
+/// One of Light / Dark / System, drawn as a tiny screen in that look.
+class _ThemeOption extends StatelessWidget {
+  final ThemeMode mode;
+  final String label;
+  final bool selected;
+  final Color accent;
+  final VoidCallback onTap;
+  const _ThemeOption({
+    required this.mode,
+    required this.label,
+    required this.selected,
+    required this.accent,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 180),
+        padding: EdgeInsets.all(6.sp),
+        decoration: BoxDecoration(
+          color: selected ? accent.withValues(alpha: 0.08) : AppPalette.surface,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: selected ? accent : AppPalette.border, width: selected ? 2 : 1),
+        ),
+        child: Column(
+          children: [
+            ClipRRect(
+              borderRadius: BorderRadius.circular(10),
+              child: SizedBox(
+                height: 54.sp,
+                child: switch (mode) {
+                  ThemeMode.light => _mock(light: true),
+                  ThemeMode.dark => _mock(light: false),
+                  ThemeMode.system => Row(
+                      children: [
+                        Expanded(child: _mock(light: true)),
+                        Expanded(child: _mock(light: false)),
+                      ],
+                    ),
+                },
               ),
             ),
-            _Div(),
-          ],
-
-          // _Tile(icon: HeroIcons.paint_brush,
-          //     iColor: _T.accent, iBg: _T.accentSoft,
-          //     title: t('profile_toolbar_color_title'), sub: t('profile_toolbar_color_sub'),
-          //     onTap: () => showModalBottomSheet(
-          //       context: context,
-          //       shape: const RoundedRectangleBorder(
-          //           borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
-          //       builder: (_) => const ColorPickerBottomSheet(),
-          //     )),
-          // _Div(),
-
-          // Supersedes the old night-mode switch: light / dark / system plus
-          // the accent picker, sharing one ThemeProvider with the drawer.
-          Padding(
-            padding: EdgeInsets.symmetric(horizontal: 14.sp, vertical: 10.sp),
-            child: const ThemeSettingsSection(),
-          ),
-          Padding(
-            padding: EdgeInsets.fromLTRB(14.sp, 4.sp, 14.sp, 12.sp),
-            child: const TextSizeSection(),
-          ),
-          _Div(),
-
-          _Tile(icon: Icons.language_rounded,
-              iColor: const Color(0xFF0891B2), iBg: const Color(0xFFE0F7FA),
-              title: t('profile_language_title'), sub: t('profile_language_sub'),
-              badge: const NewBadge(NewFeature.languages),
-              onTap: () => showLanguagePickerSheet(context)),
-          _Div(),
-
-          _Tile(svgAsset: 'assets/privacy.svg',
-              iColor: const Color(0xFF64748B), iBg: const Color(0xFFF1F5F9),
-              title: t('profile_privacy_title'), sub: t('profile_privacy_sub'),
-              onTap: () async {
-                final uri = Uri.parse(
-                    'https://vidnexaplayer.com/privacy-policy.html');
-                if (await canLaunchUrl(uri)) {
-                  AdsManager.skipNextAppOpen();
-                  await launchUrl(uri, mode: LaunchMode.externalApplication);
-                }
-              }),
-
-          // Required by UMP for users it asked for consent (EEA/UK/CH), and
-          // promised by the privacy policy. Hidden everywhere else.
-          FutureBuilder<bool>(
-            future: AdsManager.privacyOptionsRequired(),
-            builder: (context, snap) {
-              if (snap.data != true) {
-                return const SizedBox.shrink();
-              }
-              return Column(children: [
-                _Div(),
-                _Tile(icon: Icons.privacy_tip_outlined,
-                    iColor: const Color(0xFF64748B), iBg: const Color(0xFFF1F5F9),
-                    title: t('profile_ad_privacy_title'),
-                    sub: t('profile_ad_privacy_sub'),
-                    onTap: AdsManager.showPrivacyOptions),
-              ]);
-            },
-          ),
-
-          // ── PREMIUM ───────────────────────────────────────────────────
-          _Sub(t('profile_section_premium')),
-          const _RemoveAdsTile(),
-
-          // ── SUPPORT ───────────────────────────────────────────────────
-          _Sub(t('profile_section_support')),
-
-          _Tile(icon: Icons.help_outline_rounded,
-              iColor: const Color(0xFF0284C7), iBg: const Color(0xFFE0F2FE),
-              title: t('profile_help_support_title'), sub: t('profile_help_support_sub'),
-              onTap: () => showHelpSupportSheet(context)),
-          _Div(),
-
-          const _RateUsTile(),
-          _Div(),
-
-          _Tile(icon: Icons.chat_bubble_outline_rounded,
-              iColor: const Color(0xFF059669), iBg: const Color(0xFFD1FAE5),
-              title: t('profile_feedback_title'), sub: t('profile_feedback_sub'),
-              // Same inbox as the drawer's Feedback entry.
-              onTap: () {
-                AdsManager.skipNextAppOpen();
-                launchUrl(Uri(
-                    scheme: 'mailto',
-                    path: 'vidnexaplayer@gmail.com',
-                    query: 'subject=App Feedback',
-                  ));
-              }),
-          _Div(),
-
-          _Tile(icon: Icons.share_rounded,
-              iColor: const Color(0xFF2563EB), iBg: const Color(0xFFDBEAFE),
-              title: t('profile_share_app_title'), sub: t('profile_share_app_sub'),
-              isLast: true,
-              onTap: () {
-                AdsManager.skipNextAppOpen();
-                SharePlus.instance.share(
-                  ShareParams(
-                    text:
-                        'Check out Vidnexa Video Player: https://play.google.com/store/apps/details?id=com.vidnexa.videoplayer',
-                    subject: 'Download Vidnexa',
+            SizedBox(height: 6.sp),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                if (selected) ...[
+                  Icon(Icons.check_rounded, size: 14.sp, color: accent),
+                  SizedBox(width: 3.sp),
+                ],
+                Flexible(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontFamily: 'Poppins',
+                      fontSize: 12.sp,
+                      fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                      color: selected ? accent : AppPalette.textB,
+                    ),
                   ),
-                );
-              }),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// A few bars on a light or dark ground, standing in for a screen.
+  Widget _mock({required bool light}) {
+    final bg = light ? Colors.white : const Color(0xFF1F2333);
+    final bar = light ? const Color(0xFFE5E7EB) : const Color(0xFF3A3F55);
+    Widget line(double w, Color c) => Container(
+          width: w,
+          height: 5,
+          margin: const EdgeInsets.only(bottom: 4),
+          decoration: BoxDecoration(color: c, borderRadius: BorderRadius.circular(3)),
+        );
+    return Container(
+      color: bg,
+      padding: const EdgeInsets.all(7),
+      alignment: Alignment.topLeft,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              line(14, accent),
+              const SizedBox(width: 4),
+              line(14, accent.withValues(alpha: 0.6)),
+            ],
+          ),
+          line(26, bar),
+          line(18, bar),
         ],
       ),
     );
   }
 }
 
-// ── Sub header ───────────────────────────────────────────────────────────────
-class _Sub extends StatelessWidget {
-  final String label;
-  const _Sub(this.label);
+// ─────────────────────────────────────────────────────────────────────────────
+//  PLAYBACK & ALERTS — equalizer, notifications, reminder, language
+// ─────────────────────────────────────────────────────────────────────────────
+class _PlaybackAlerts extends StatelessWidget {
+  final Color accent;
+  const _PlaybackAlerts({required this.accent});
+
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: EdgeInsets.fromLTRB(16.sp, 14.sp, 0, 4.sp),
-    child: Text(label, style: _T.outfit(size: 10.sp, w: FontWeight.w600, color: Colors.blue)),
-  );
+  Widget build(BuildContext context) {
+    final lang = context.watch<LocaleProvider>().locale.languageCode;
+    String t(String key) => ProfileStrings.t(lang, key);
+    final effects = context.watch<AudioEffectsService>();
+    final videoOn = effects.settingsFor(MediaType.video).enabled;
+    final musicOn = effects.settingsFor(MediaType.music).enabled;
+    final language = kAppLanguages.firstWhere(
+      (l) => l.code == lang,
+      orElse: () => kAppLanguages.first,
+    );
+
+    Widget toggle(bool on, ValueChanged<bool> onChanged) => Switch(
+          value: on,
+          onChanged: onChanged,
+          activeThumbColor: Colors.white,
+          activeTrackColor: accent,
+          inactiveThumbColor: Colors.white,
+          inactiveTrackColor: AppPalette.border,
+          trackOutlineColor: WidgetStateProperty.all(Colors.transparent),
+        );
+
+    final rows = <Widget>[
+      // Shared by the video and music players; the chips show which of the
+      // two has it switched on, since they are separate.
+      _SettingRow(
+        icon: Icons.graphic_eq_rounded,
+        color: const Color(0xFF16A34A),
+        title: EqStrings.t(lang, 'eq_title'),
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _StateChip(t('profile_eq_video'), videoOn),
+            SizedBox(width: 6.sp),
+            _StateChip(t('profile_eq_music'), musicOn),
+          ],
+        ),
+        onTap: () => openEqualizerPage(context),
+      ),
+      ValueListenableBuilder<bool>(
+        valueListenable: PushPreference.enabled,
+        builder: (context, on, _) => _SettingRow(
+          icon: Icons.notifications_none_rounded,
+          color: const Color(0xFFE11D48),
+          title: t('profile_push_title'),
+          sub: t('profile_push_sub'),
+          trailing: toggle(on, PushPreference.setEnabled),
+          onTap: () => PushPreference.setEnabled(!on),
+        ),
+      ),
+      // The evening "new photos & videos today" reminder; WorkManager, so
+      // Android only.
+      if (Platform.isAndroid)
+        ValueListenableBuilder<bool>(
+          valueListenable: NewMediaDigest.enabled,
+          builder: (context, on, _) => GestureDetector(
+            // Debug builds only — see NewMediaDigest.debugRunNow.
+            onLongPress: kDebugMode ? NewMediaDigest.debugRunNow : null,
+            child: _SettingRow(
+              icon: Icons.photo_library_outlined,
+              color: const Color(0xFFDB2777),
+              title: HomeStrings.t(lang, 'new_media_setting_title'),
+              sub: t('profile_reminder_sub'),
+              trailing: toggle(on, NewMediaDigest.setEnabled),
+              onTap: () => NewMediaDigest.setEnabled(!on),
+            ),
+          ),
+        ),
+      _SettingRow(
+        icon: Icons.language_rounded,
+        color: const Color(0xFF0891B2),
+        title: t('profile_language_title'),
+        trailing: Container(
+          constraints: BoxConstraints(maxWidth: 120.sp),
+          padding: EdgeInsets.symmetric(horizontal: 10.sp, vertical: 5.sp),
+          decoration: BoxDecoration(
+            color: AppPalette.surface,
+            borderRadius: BorderRadius.circular(999),
+          ),
+          child: Text(
+            language.nativeName,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontFamily: 'Poppins',
+              fontSize: 11.5.sp,
+              fontWeight: FontWeight.w600,
+              color: AppPalette.textB,
+            ),
+          ),
+        ),
+        onTap: () => showLanguagePickerSheet(context),
+      ),
+    ];
+
+    return Container(
+      decoration: _cardBox(),
+      child: Column(
+        children: [
+          for (var i = 0; i < rows.length; i++) ...[
+            if (i > 0) Divider(height: 1, indent: 64.sp, color: AppPalette.border),
+            rows[i],
+          ],
+        ],
+      ),
+    );
+  }
 }
 
-// ── Divider ──────────────────────────────────────────────────────────────────
-class _Div extends StatelessWidget {
-  @override
-  Widget build(BuildContext context) =>
-      Divider(color: _T.border, height: 1, indent: 70.sp);
-}
-
-// ── Generic Tile ─────────────────────────────────────────────────────────────
-class _Tile extends StatelessWidget {
-  final IconData? icon;
-  final String? svgAsset;
-  final Color iColor, iBg;
-  final String title, sub;
-  final Widget? badge;
+class _SettingRow extends StatelessWidget {
+  final IconData icon;
+  final Color color;
+  final String title;
+  final String? sub;
+  final Widget trailing;
   final VoidCallback onTap;
-  final bool isLast;
-
-  /// Replaces the chevron on the right — e.g. a switch for a setting row.
-  final Widget? trailing;
-
-  const _Tile({
-    this.icon, this.svgAsset,
-    required this.iColor, required this.iBg,
-    required this.title, required this.sub,
-    this.badge, required this.onTap, this.isLast = false,
-    this.trailing,
+  const _SettingRow({
+    required this.icon,
+    required this.color,
+    required this.title,
+    this.sub,
+    required this.trailing,
+    required this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        onTap: onTap,
-        splashColor: _T.accent.withValues(alpha:0.04),
-        highlightColor: _T.accentSoft,
-        borderRadius: isLast
-            ? const BorderRadius.vertical(bottom: Radius.circular(20))
-            : BorderRadius.zero,
-        child: Padding(
-          padding: EdgeInsets.symmetric(horizontal: 14.sp, vertical: 12.sp),
-          child: Row(
-            children: [
-              // icon
-              Container(
-                width: 42.sp, height: 42.sp,
-                decoration: BoxDecoration(color: iBg, borderRadius: BorderRadius.circular(12)),
-                child: svgAsset != null
-                    ? Padding(
-                    padding: const EdgeInsets.all(10),
-                    child: SvgPicture.asset(
-                      svgAsset!,
-                      colorFilter: ColorFilter.mode(iColor, BlendMode.srcIn),
-                    ))
-                    : Icon(icon, color: iColor, size: 20.sp),
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(20),
+      child: Padding(
+        padding: EdgeInsets.symmetric(horizontal: 14.sp, vertical: 12.sp),
+        child: Row(
+          children: [
+            Container(
+              width: 38.sp,
+              height: 38.sp,
+              decoration: BoxDecoration(
+                color: color.withValues(alpha: AppPalette.isDark ? 0.2 : 0.1),
+                borderRadius: BorderRadius.circular(12),
               ),
-              SizedBox(width: 13.sp),
-              // text
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Text(title, style: _T.outfit(size: 13, w: FontWeight.w600, color: _T.textH)),
-                        if (badge != null) ...[const SizedBox(width: 7), badge!],
-                      ],
+              child: Icon(icon, color: color, size: 19.sp),
+            ),
+            SizedBox(width: 12.sp),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Flexible(
+                        child: Text(
+                          title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontFamily: 'Poppins',
+                            fontSize: 13.5.sp,
+                            fontWeight: FontWeight.w600,
+                            color: AppPalette.textH,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (sub != null)
+                    Text(
+                      sub!,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontFamily: 'Poppins', fontSize: 11.sp, color: AppPalette.textS),
                     ),
-                    SizedBox(height: 1.sp),
-                    Text(sub, style: _T.outfit(size: 10.5, color: _T.textS)),
-                  ],
-                ),
+                ],
               ),
-              trailing ??
-                  Icon(Icons.arrow_forward_ios_rounded, color: _T.textS, size: 13.sp),
-            ],
-          ),
+            ),
+            SizedBox(width: 8.sp),
+            trailing,
+          ],
         ),
       ),
     );
   }
 }
 
-// ── Badge ────────────────────────────────────────────────────────────────────
-class _Badge extends StatelessWidget {
-  final String text;
-  final Color color;
-  const _Badge({required this.text, required this.color});
+/// "Video" / "Music" on the equalizer row: green when that player has it on.
+class _StateChip extends StatelessWidget {
+  final String label;
+  final bool on;
+  const _StateChip(this.label, this.on);
 
   @override
-  Widget build(BuildContext context) => Container(
-    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
-    decoration: BoxDecoration(
-      color: color.withValues(alpha:0.12),
-      borderRadius: BorderRadius.circular(6),
-      border: Border.all(color: color.withValues(alpha:0.3)),
-    ),
-    child: Text(text,
-        style: TextStyle(fontFamily: 'Outfit', fontSize: 9.5.sp, fontWeight: FontWeight.w700,
-            color: color, letterSpacing: 0.5)),
-  );
+  Widget build(BuildContext context) {
+    const green = Color(0xFF16A34A);
+    return Container(
+      padding: EdgeInsets.symmetric(horizontal: 9.sp, vertical: 4.sp),
+      decoration: BoxDecoration(
+        color: on ? green.withValues(alpha: 0.12) : AppPalette.surface,
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+          fontFamily: 'Poppins',
+          fontSize: 11.sp,
+          fontWeight: FontWeight.w600,
+          color: on ? green : AppPalette.textS,
+        ),
+      ),
+    );
+  }
 }
 
-// ── Remove Ads Tile ──────────────────────────────────────────────────────────
-class _RemoveAdsTile extends StatelessWidget {
-  const _RemoveAdsTile();
+// ─────────────────────────────────────────────────────────────────────────────
+//  PREMIUM CARD
+// ─────────────────────────────────────────────────────────────────────────────
+class _PremiumCard extends StatelessWidget {
+  final bool premium;
+  const _PremiumCard({required this.premium});
 
   @override
   Widget build(BuildContext context) {
     final lang = context.watch<LocaleProvider>().locale.languageCode;
-    // Watched, not read: buying from the paywall has to flip this tile from
-    // "Upgrade" to the active state as soon as the purchase lands, without
-    // waiting for the Profile tab to be rebuilt by something else.
-    final premium = context.watch<BillingService>().isPremium;
-    return Padding(
-      padding: EdgeInsets.symmetric(horizontal: 10.sp, vertical: 6.sp),
-      child: GestureDetector(
+    String t(String key) => ProfileStrings.t(lang, key);
+
+    return Material(
+      color: const Color(0xFF141B3D),
+      borderRadius: BorderRadius.circular(22),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        // Premium users land on the paywall's "manage subscription" state, so
+        // nobody is sold what they already own.
         onTap: () => PaywallScreen.show(context),
-        child: Container(
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              colors: [_T.gold.withValues(alpha:0.08), _T.accent.withValues(alpha:0.05)],
-            ),
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: _T.gold.withValues(alpha:0.3)),
-          ),
-          padding: EdgeInsets.symmetric(horizontal: 12.sp, vertical: 13.sp),
-          child: Row(
-            children: [
-              Container(
-                width: 42.sp, height: 42.sp,
+        child: Stack(
+          children: [
+            Positioned(
+              right: -30,
+              top: -30,
+              child: Container(
+                width: 120,
+                height: 120,
                 decoration: BoxDecoration(
-                  color: const Color(0xFFFEF3C7),
-                  borderRadius: BorderRadius.circular(12),
+                  shape: BoxShape.circle,
+                  color: Colors.white.withValues(alpha: 0.06),
                 ),
-                child: Icon(
-                    premium
-                        ? Icons.verified_rounded
-                        : Icons.workspace_premium_rounded,
-                    color: _T.gold, size: 22.sp),
               ),
-              SizedBox(width: 13.sp),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Flexible(
-                          child: Text(
-                              premium
-                                  ? PaywallStrings.t(lang, 'paywall_active_title')
-                                  : ProfileStrings.t(lang, 'profile_remove_ads_title'),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: _T.outfit(size: 13, w: FontWeight.w700, color: _T.textH)),
+            ),
+            Positioned(
+              left: -40,
+              bottom: -50,
+              child: Container(
+                width: 140,
+                height: 140,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: const Color(0xFFF59E0B).withValues(alpha: 0.08),
+                ),
+              ),
+            ),
+            Padding(
+              padding: EdgeInsets.fromLTRB(20.sp, 24.sp, 20.sp, 20.sp),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Container(
+                    width: 64.sp,
+                    height: 64.sp,
+                    decoration: BoxDecoration(
+                      gradient: const LinearGradient(
+                        colors: [Color(0xFFFCD34D), Color(0xFFF59E0B)],
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                      ),
+                      borderRadius: BorderRadius.circular(20),
+                      boxShadow: [
+                        BoxShadow(
+                          color: const Color(0xFFF59E0B).withValues(alpha: 0.35),
+                          blurRadius: 18,
+                          offset: const Offset(0, 6),
                         ),
-                        const SizedBox(width: 7),
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
-                          decoration: BoxDecoration(
-                            gradient: _T.goldGrad,
-                            borderRadius: BorderRadius.circular(6),
-                          ),
-                          child: Text(ProfileStrings.t(lang, 'profile_badge_pro'),
-                              style: TextStyle(fontFamily: 'Outfit', fontSize: 9.5.sp, fontWeight: FontWeight.w700,
-                                  color: Colors.white, letterSpacing: 0.8)),
-                        ),
-                        // The monthly plan is new in this release.
-                        if (!premium) ...[
-                          const SizedBox(width: 6),
-                          const NewBadge(NewFeature.pro),
-                        ],
                       ],
                     ),
-                    SizedBox(height: 2.sp),
-                    Text(
-                        premium
-                            ? PaywallStrings.t(lang, 'paywall_active_subtitle')
-                            : ProfileStrings.t(lang, 'profile_remove_ads_sub'),
-                        style: _T.outfit(size: 10.5, color: _T.textS)),
-                  ],
-                ),
-              ),
-              // Once premium, the call to action becomes a plain chevron: the
-              // tile still opens the paywall, but that screen now shows the
-              // "manage subscription" route rather than another Upgrade
-              // button. Selling an upgrade to someone who already bought it
-              // is the fastest way to earn a refund request.
-              if (premium)
-                Icon(Icons.chevron_right_rounded, color: _T.textS, size: 20.sp)
-              else
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-                  decoration: BoxDecoration(
-                    gradient: _T.goldGrad,
-                    borderRadius: BorderRadius.circular(10),
-                    boxShadow: [BoxShadow(color: _T.gold.withValues(alpha:0.3), blurRadius: 10)],
+                    child: Icon(Icons.workspace_premium_rounded, color: const Color(0xFF78350F), size: 34.sp),
                   ),
-                  child: Text(ProfileStrings.t(lang, 'profile_upgrade'),
-                      style: TextStyle(fontFamily: 'Outfit', fontSize: 11.sp, fontWeight: FontWeight.w700,
-                          color: Colors.white)),
-                ),
-            ],
-          ),
+                  SizedBox(height: 16.sp),
+                  Text(
+                    t(premium ? 'profile_premium_you' : 'profile_go_premium'),
+                    style: TextStyle(
+                      fontFamily: 'Poppins',
+                      fontSize: 21.sp,
+                      fontWeight: FontWeight.w800,
+                      color: Colors.white,
+                    ),
+                  ),
+                  SizedBox(height: 4.sp),
+                  Text(
+                    t(premium ? 'profile_premium_you_sub' : 'profile_go_premium_sub'),
+                    style: TextStyle(fontFamily: 'Poppins', fontSize: 13.sp, height: 1.4, color: Colors.white70),
+                  ),
+                  SizedBox(height: 18.sp),
+                  Container(
+                    width: double.infinity,
+                    height: 50.sp,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      t(premium ? 'profile_manage' : 'profile_upgrade'),
+                      style: TextStyle(
+                        fontFamily: 'Poppins',
+                        fontSize: 15.sp,
+                        fontWeight: FontWeight.w700,
+                        color: const Color(0xFF141B3D),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
         ),
       ),
     );
   }
 }
 
-// ── Rate Us Tile ─────────────────────────────────────────────────────────────
-class _RateUsTile extends StatefulWidget {
-  const _RateUsTile();
+// ─────────────────────────────────────────────────────────────────────────────
+//  RATE CARD
+// ─────────────────────────────────────────────────────────────────────────────
+class _RateCard extends StatefulWidget {
+  final Color accent;
+  const _RateCard({required this.accent});
+
   @override
-  State<_RateUsTile> createState() => _RateUsTileState();
+  State<_RateCard> createState() => _RateCardState();
 }
 
-class _RateUsTileState extends State<_RateUsTile> {
+class _RateCardState extends State<_RateCard> {
   /// Starts empty. Five pre-filled stars read as a suggested score, and Play's
-  /// ratings policy is strict about nudging what users rate. Any star — like
-  /// the tile itself — opens the store, so no rating is filtered either.
+  /// ratings policy is strict about nudging what users rate. Every star opens
+  /// the store the same way, so no rating is filtered either.
   int _rating = 0;
 
-  Future<void> _openPlayStore() async {
-    final Uri url = Uri.parse(
-      'https://play.google.com/store/apps/details?id=com.vidnexa.videoplayer',
+  @override
+  Widget build(BuildContext context) {
+    final lang = context.watch<LocaleProvider>().locale.languageCode;
+    String t(String key) => ProfileStrings.t(lang, key);
+
+    return Container(
+      decoration: _cardBox(radius: 22),
+      padding: EdgeInsets.fromLTRB(14.sp, 24.sp, 14.sp, 22.sp),
+      child: Column(
+        children: [
+          Container(
+            width: 56.sp,
+            height: 56.sp,
+            decoration: const BoxDecoration(
+              color: Color(0xFFFEF3C7),
+              shape: BoxShape.circle,
+            ),
+            child: Icon(Icons.favorite_rounded, color: const Color(0xFFF59E0B), size: 28.sp),
+          ),
+          SizedBox(height: 14.sp),
+          Text(
+            t('profile_rate_question'),
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontFamily: 'Poppins',
+              fontSize: 18.sp,
+              fontWeight: FontWeight.w800,
+              color: AppPalette.textH,
+            ),
+          ),
+          SizedBox(height: 18.sp),
+          // Equal shares of the width, so five bigger boxes still fit.
+          Row(
+            children: [
+              for (var i = 0; i < 5; i++) ...[
+                if (i > 0) SizedBox(width: 8.sp),
+                Expanded(
+                  child: GestureDetector(
+                    onTap: () {
+                      setState(() => _rating = i + 1);
+                      _openUrl('https://play.google.com/store/apps/details?id=com.vidnexa.videoplayer');
+                    },
+                    child: AspectRatio(
+                      aspectRatio: 1,
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 150),
+                        decoration: BoxDecoration(
+                          color: i < _rating ? const Color(0xFFFEF3C7) : AppPalette.surface,
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(
+                            color: i < _rating ? const Color(0xFFFBBF24) : AppPalette.border,
+                          ),
+                        ),
+                        child: Icon(
+                          i < _rating ? Icons.star_rounded : Icons.star_outline_rounded,
+                          color: i < _rating ? const Color(0xFFF59E0B) : AppPalette.textS,
+                          size: 32.sp,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+          SizedBox(height: 16.sp),
+          Text(
+            t('profile_rate_tap'),
+            style: TextStyle(fontFamily: 'Poppins', fontSize: 12.5.sp, color: AppPalette.textS),
+          ),
+        ],
+      ),
     );
-    if (await canLaunchUrl(url)) {
-      AdsManager.skipNextAppOpen();
-      await launchUrl(url, mode: LaunchMode.externalApplication);
-    }
   }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+//  HELP & MORE
+// ─────────────────────────────────────────────────────────────────────────────
+class _HelpGrid extends StatelessWidget {
+  const _HelpGrid();
 
   @override
   Widget build(BuildContext context) {
     final lang = context.watch<LocaleProvider>().locale.languageCode;
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        onTap: _openPlayStore,
-        splashColor: _T.accent.withValues(alpha:0.04),
-        child: Padding(
-          padding: EdgeInsets.symmetric(horizontal: 14.sp, vertical: 12.sp),
-          child: Row(
-            children: [
-              Container(
-                width: 42.sp, height: 42.sp,
-                decoration: BoxDecoration(
-                  color: const Color(0xFFFEF9C3),
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Icon(Icons.star_rounded, color: const Color(0xFFCA8A04), size: 22.sp),
-              ),
-              SizedBox(width: 13.sp),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+    String t(String key) => ProfileStrings.t(lang, key);
+
+    Widget cell(IconData icon, Color color, String label, VoidCallback onTap) => Expanded(
+          child: Material(
+            color: AppPalette.card,
+            borderRadius: BorderRadius.circular(18),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(18),
+              onTap: onTap,
+              child: Ink(
+                decoration: _cardBox(radius: 18),
+                padding: EdgeInsets.symmetric(horizontal: 12.sp, vertical: 13.sp),
+                child: Row(
                   children: [
-                    Text(ProfileStrings.t(lang, 'profile_rate_us_title'), style: _T.outfit(size: 13, w: FontWeight.w600, color: _T.textH)),
-                    SizedBox(height: 4.sp),
-                    Row(
-                      children: List.generate(5, (i) => GestureDetector(
-                        onTap: () {
-                          setState(() => _rating = i + 1);
-                          _openPlayStore();
-                        },
-                        child: Padding(
-                          padding: const EdgeInsets.only(right: 3),
-                          child: Icon(
-                            i < _rating ? Icons.star_rounded : Icons.star_outline_rounded,
-                            color: i < _rating ? const Color(0xFFFBBF24) : _T.border,
-                            size: 17.sp,
-                          ),
+                    Container(
+                      width: 34.sp,
+                      height: 34.sp,
+                      decoration: BoxDecoration(
+                        color: color.withValues(alpha: AppPalette.isDark ? 0.2 : 0.1),
+                        borderRadius: BorderRadius.circular(11),
+                      ),
+                      child: Icon(icon, color: color, size: 18.sp),
+                    ),
+                    SizedBox(width: 10.sp),
+                    Expanded(
+                      child: Text(
+                        label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontFamily: 'Poppins',
+                          fontSize: 12.5.sp,
+                          fontWeight: FontWeight.w600,
+                          color: AppPalette.textH,
                         ),
-                      )),
+                      ),
                     ),
                   ],
                 ),
               ),
-              Icon(Icons.arrow_forward_ios_rounded, color: _T.textS, size: 13.sp),
+            ),
+          ),
+        );
+
+    return Column(
+      children: [
+        Row(
+          children: [
+            cell(Icons.help_outline_rounded, const Color(0xFF0284C7), t('profile_help'),
+                () => showHelpSupportSheet(context)),
+            SizedBox(width: 10.sp),
+            // Same inbox as the drawer's Feedback entry.
+            cell(Icons.chat_bubble_outline_rounded, const Color(0xFF16A34A), t('profile_feedback'), () {
+              AdsManager.skipNextAppOpen();
+              launchUrl(Uri(
+                scheme: 'mailto',
+                path: 'vidnexaplayer@gmail.com',
+                query: 'subject=App Feedback',
+              ));
+            }),
+          ],
+        ),
+        SizedBox(height: 10.sp),
+        Row(
+          children: [
+            cell(Icons.share_outlined, const Color(0xFF7C3AED), t('profile_share_app'), _shareApp),
+            SizedBox(width: 10.sp),
+            cell(Icons.shield_outlined, const Color(0xFF64748B), t('profile_privacy_data'),
+                () => _openPrivacy(context, lang)),
+          ],
+        ),
+      ],
+    );
+  }
+
+  /// The privacy policy — and, for users UMP asked for consent (EEA/UK/CH),
+  /// the ad privacy choices it requires the app to offer.
+  static Future<void> _openPrivacy(BuildContext context, String lang) async {
+    final adChoices = await AdsManager.privacyOptionsRequired();
+    if (!context.mounted) return;
+    if (!adChoices) {
+      await _openUrl(_privacyUrl);
+      return;
+    }
+    String t(String key) => ProfileStrings.t(lang, key);
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: AppPalette.card,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (sheetContext) => SafeArea(
+        child: Padding(
+          padding: EdgeInsets.symmetric(vertical: 12.sp),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListTile(
+                leading: const Icon(Icons.description_outlined),
+                title: Text(t('profile_privacy_policy'), style: const TextStyle(fontFamily: 'Poppins')),
+                onTap: () {
+                  Navigator.pop(sheetContext);
+                  _openUrl(_privacyUrl);
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.privacy_tip_outlined),
+                title: Text(t('profile_ad_choices'), style: const TextStyle(fontFamily: 'Poppins')),
+                onTap: () {
+                  Navigator.pop(sheetContext);
+                  AdsManager.showPrivacyOptions();
+                },
+              ),
             ],
           ),
         ),
       ),
+    );
+  }
+}
+
+class _Footer extends StatelessWidget {
+  final String version;
+  final Color accent;
+  const _Footer({required this.version, required this.accent});
+
+  @override
+  Widget build(BuildContext context) {
+    final lang = context.watch<LocaleProvider>().locale.languageCode;
+    String t(String key) => ProfileStrings.t(lang, key);
+    Widget link(String label, String url) => GestureDetector(
+          onTap: () => _openUrl(url),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontFamily: 'Poppins',
+              fontSize: 11.5.sp,
+              fontWeight: FontWeight.w600,
+              color: AppPalette.textB,
+              decoration: TextDecoration.underline,
+              decorationColor: AppPalette.textS,
+            ),
+          ),
+        );
+    return Column(
+      children: [
+        Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            link(t('profile_privacy_policy'), _privacyUrl),
+            SizedBox(width: 18.sp),
+            link(t('profile_terms'), _termsUrl),
+          ],
+        ),
+        SizedBox(height: 8.sp),
+        Text(
+          version.isEmpty ? 'Vidnexa Player' : 'Vidnexa Player · v$version',
+          style: TextStyle(fontFamily: 'Poppins', fontSize: 10.5.sp, color: AppPalette.textS),
+        ),
+      ],
     );
   }
 }

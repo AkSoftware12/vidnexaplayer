@@ -4,29 +4,32 @@ import 'package:provider/provider.dart';
 
 import '../../../../NotifyListeners/LanguageProvider/device_strings.dart';
 import '../../../../NotifyListeners/LanguageProvider/language_provider.dart';
-import '../../../../Utils/color.dart';
+import '../../../../Utils/app_palette.dart';
 import 'package:videoplayer/ads/ads_manager.dart';
 import '../../domain/entities/photo_album.dart';
 import '../../domain/repositories/gallery_repository.dart';
 import '../controllers/gallery_controller.dart';
+import '../widgets/gallery_segmented_tabs.dart';
+import '../widgets/gallery_skeleton.dart';
 import '../widgets/photo_grid.dart';
 import 'gallery_home_page.dart';
 
-/// One album, using the same date-sectioned grid as the Photos tab.
-///
-/// Takes [repository] explicitly rather than reading it from context: a pushed
-/// route is a child of the Navigator, not of the widget that pushed it, so the
-/// module's providers are not in scope here. Passing the same instance keeps
-/// the thumbnail cache shared with the Photos tab instead of starting a second
-/// one for every album the user opens.
+/// One album, or one of the Albums tab's quick lists (Favourites, Videos,
+/// Recent): the date grid with its own controller, sharing the home's
+/// repository so thumbnails stay cached.
 class AlbumPhotosPage extends StatefulWidget {
   const AlbumPhotosPage({
     super.key,
-    required this.album,
+    this.album,
+    this.title,
+    this.filter = GalleryFilter.all,
     required this.repository,
-  });
+  }) : assert(album != null || title != null);
 
-  final PhotoAlbum album;
+  /// Null for a quick list, which reads the whole library through [filter].
+  final PhotoAlbum? album;
+  final String? title;
+  final GalleryFilter filter;
   final GalleryRepository repository;
 
   @override
@@ -34,7 +37,6 @@ class AlbumPhotosPage extends StatefulWidget {
 }
 
 class _AlbumPhotosPageState extends State<AlbumPhotosPage> {
-
   @override
   Widget build(BuildContext context) {
     return MultiProvider(
@@ -43,101 +45,78 @@ class _AlbumPhotosPageState extends State<AlbumPhotosPage> {
         ChangeNotifierProvider<GalleryController>(
           create: (_) => GalleryController(
             repository: widget.repository,
-            albumId: widget.album.id,
+            albumId: widget.album?.id,
+            filter: widget.filter,
           )..init(),
         ),
       ],
       child: Builder(
         builder: (innerContext) {
+          AppPalette.sync(innerContext);
           final controller = innerContext.watch<GalleryController>();
-          final lang =
-              innerContext.watch<LocaleProvider>().locale.languageCode;
+          final lang = innerContext.watch<LocaleProvider>().locale.languageCode;
+          final title = widget.title ?? widget.album!.name;
 
           return Scaffold(
+            backgroundColor: AppPalette.surface,
             appBar: controller.selectionMode
-                ? _AlbumSelectionAppBar(lang: lang)
+                ? GallerySelectionAppBar(lang: lang)
                 : AppBar(
-                    iconTheme: const IconThemeData(color: Colors.white),
-                    backgroundColor: ColorSelect.maineColor,
-                    elevation: 4,
-                    title: Text(
-                      widget.album.name,
-                      style: TextStyle(fontFamily: 'OpenSans', color: Colors.white,
-                        fontSize: 16.sp,
-                        fontWeight: FontWeight.w500,
+                    backgroundColor: AppPalette.surface,
+                    surfaceTintColor: Colors.transparent,
+                    scrolledUnderElevation: 0,
+                    elevation: 0,
+                    automaticallyImplyLeading: false,
+                    leadingWidth: 60.sp,
+                    leading: Center(
+                      child: GalleryCircleButton(
+                        icon: Icons.arrow_back_rounded,
+                        onTap: () => Navigator.maybePop(innerContext),
                       ),
                     ),
-                  ),
-            body: !controller.ready
-                ? Center(
-                    child: CircularProgressIndicator(
-                      color: ColorSelect.maineColor,
-                    ),
-                  )
-                : controller.isEmpty
-                    ? Center(
-                        child: Text(
-                          DeviceStrings.t(lang, 'gallery_no_photos'),
-                          style: TextStyle(fontFamily: 'Poppins', fontSize: 12.sp,
-                            color: Colors.grey.shade500,
+                    titleSpacing: 4.sp,
+                    title: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontFamily: 'Poppins',
+                            fontSize: 17.sp,
+                            fontWeight: FontWeight.w800,
+                            color: AppPalette.textH,
                           ),
                         ),
-                      )
-                    : const PhotoGrid(),
+                        if (controller.ready)
+                          Text(
+                            DeviceStrings.t(lang, 'gallery_items_count').replaceAll(
+                              '{count}',
+                              controller.hasMore
+                                  ? '${controller.photos.length}+'
+                                  : '${controller.photos.length}',
+                            ),
+                            style: TextStyle(
+                              fontFamily: 'Poppins',
+                              fontSize: 11.sp,
+                              color: AppPalette.textS,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+            body: AnimatedSwitcher(
+              duration: const Duration(milliseconds: 280),
+              switchInCurve: Curves.easeOut,
+              child: !controller.ready
+                  ? const GallerySkeleton(key: ValueKey('skeleton'), showChips: false)
+                  : const PhotoGrid(key: ValueKey('grid')),
+            ),
             bottomNavigationBar: const BottomBannerBar(),
           );
         },
       ),
-    );
-  }
-}
-
-class _AlbumSelectionAppBar extends StatelessWidget
-    implements PreferredSizeWidget {
-  const _AlbumSelectionAppBar({required this.lang});
-
-  final String lang;
-
-  @override
-  Size get preferredSize => const Size.fromHeight(kToolbarHeight);
-
-  @override
-  Widget build(BuildContext context) {
-    final controller = context.watch<GalleryController>();
-
-    return AppBar(
-      backgroundColor: ColorSelect.maineColor,
-      elevation: 4,
-      iconTheme: const IconThemeData(color: Colors.white),
-      leading: IconButton(
-        icon: const Icon(Icons.close, color: Colors.white),
-        onPressed: controller.clearSelection,
-      ),
-      title: Text(
-        DeviceStrings.t(lang, 'gallery_selected_count')
-            .replaceAll('{count}', '${controller.selectedCount}'),
-        style: TextStyle(fontFamily: 'OpenSans', color: Colors.white,
-          fontSize: 15.sp,
-          fontWeight: FontWeight.w500,
-        ),
-      ),
-      actions: [
-        IconButton(
-          tooltip: DeviceStrings.t(lang, 'gallery_select_all'),
-          icon: const Icon(Icons.select_all, color: Colors.white),
-          onPressed: controller.selectAll,
-        ),
-        IconButton(
-          tooltip: DeviceStrings.t(lang, 'gallery_share'),
-          icon: const Icon(Icons.share_outlined, color: Colors.white),
-          onPressed: controller.shareSelected,
-        ),
-        IconButton(
-          tooltip: DeviceStrings.t(lang, 'gallery_delete'),
-          icon: const Icon(Icons.delete_outline, color: Colors.white),
-          onPressed: () => confirmDeleteSelection(context, lang),
-        ),
-      ],
     );
   }
 }

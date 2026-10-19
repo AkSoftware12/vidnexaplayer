@@ -7,6 +7,7 @@ import android.os.Bundle
 import android.provider.OpenableColumns
 import android.util.Log
 import com.ryanheise.audioservice.AudioServiceFragmentActivity
+import com.ryanheise.audioservice.AudioServicePlugin
 import com.vidnexa.videoplayer.audiofx.AudioEffectsPlugin
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -72,6 +73,7 @@ class MainActivity : AudioServiceFragmentActivity() {
     /// Device-wide file index read straight from MediaStore, which is what
     /// replaced the file browser's folder picker. See [MediaStorePlugin].
     private var mediaStore: MediaStorePlugin? = null
+    private var mediaTools: MediaToolsPlugin? = null
 
     /// Moves the floating video into Android's PiP window when the app is
     /// left. See [PipController].
@@ -92,6 +94,38 @@ class MainActivity : AudioServiceFragmentActivity() {
         pip?.onStop()
     }
 
+    /// Asks Dart whether the engine may go (see lib/Utils/engine_release.dart).
+    private var engineChannel: MethodChannel? = null
+
+    /**
+     * Closing the app (swiped from Recents, or Exit) only destroys this
+     * Activity: audio_service keeps the Flutter engine cached so music can
+     * play on. Without music that left the next open on the old Home screen —
+     * no splash, no `main()`. So when the Activity is really finishing (not a
+     * rotation) and Dart says no music session exists, the engine is released
+     * and the next open is a true cold start.
+     */
+    override fun onDestroy() {
+        val closing = isFinishing && !isChangingConfigurations
+        val ask = engineChannel
+        super.onDestroy()
+        if (!closing || ask == null) return
+        ask.invokeMethod("canReleaseEngine", null, object : MethodChannel.Result {
+            override fun success(result: Any?) {
+                if (result != true) return
+                // Posted: never destroy the engine from inside its own reply.
+                // disposeFlutterEngine() itself keeps the engine if a new
+                // Activity has attached in the meantime.
+                android.os.Handler(mainLooper).post {
+                    AudioServicePlugin.disposeFlutterEngine()
+                }
+            }
+
+            override fun error(code: String, message: String?, details: Any?) {}
+            override fun notImplemented() {}
+        })
+    }
+
     override fun onPictureInPictureModeChanged(
         isInPictureInPictureMode: Boolean,
         newConfig: Configuration,
@@ -102,7 +136,71 @@ class MainActivity : AudioServiceFragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        holdFirstDrawUntilFlutterFrame()
         handleIntent(intent)
+    }
+
+    /**
+     * Keeps the Android 12+ system splash up until Flutter has drawn.
+     *
+     * The system removes its splash on this window's first draw. A
+     * FlutterActivity delays that draw until Flutter's first frame, but this
+     * is a FlutterFragmentActivity (audio_service needs it), which does not:
+     * the window drew its plain background first, so the splash faded out to
+     * an empty screen and the Flutter splash popped in a moment later — the
+     * logo blinked off and on. Holding the draw makes the hand-over direct.
+     *
+     * Capped at a few seconds so a Flutter frame that never comes can never
+     * leave the app stuck behind the splash.
+     */
+    private fun holdFirstDrawUntilFlutterFrame() {
+        val content = findViewById<android.view.View>(android.R.id.content) ?: return
+        val renderer = AudioServicePlugin.getFlutterEngine(this).renderer
+        var ready = false
+
+        val listener = object : io.flutter.embedding.engine.renderer.FlutterUiDisplayListener {
+            override fun onFlutterUiDisplayed() {
+                ready = true
+                renderer.removeIsDisplayingFlutterUiListener(this)
+                content.invalidate()
+            }
+
+            override fun onFlutterUiNoLongerDisplayed() {}
+        }
+        renderer.addIsDisplayingFlutterUiListener(listener)
+
+        content.viewTreeObserver.addOnPreDrawListener(
+            object : android.view.ViewTreeObserver.OnPreDrawListener {
+                override fun onPreDraw(): Boolean {
+                    if (!ready) return false
+                    content.viewTreeObserver.removeOnPreDrawListener(this)
+                    return true
+                }
+            },
+        )
+
+        android.os.Handler(mainLooper).postDelayed({
+            if (!ready) {
+                ready = true
+                renderer.removeIsDisplayingFlutterUiListener(listener)
+                content.invalidate()
+            }
+        }, 4000)
+
+        // Even then, Flutter's surface reaches the screen a frame or two after
+        // the window's first draw, and the system's default exit fades the
+        // splash over that still-empty window. Take the exit over: keep the
+        // splash a beat longer, then drop it in one go — the frame below is
+        // the same picture, so the swap does not show.
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+            splashScreen.setOnExitAnimationListener { splashView ->
+                // Posted on the main looper, not on splashView: a View's own
+                // post() only runs once it is attached, and when the splash
+                // view isn't (seen on a relaunch into a new task) the removal
+                // never ran — the system splash stayed over the app for good.
+                android.os.Handler(mainLooper).postDelayed({ splashView.remove() }, 250)
+            }
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -175,7 +273,14 @@ class MainActivity : AudioServiceFragmentActivity() {
             flutterEngine.dartExecutor.binaryMessenger,
         )
 
+        mediaTools = MediaToolsPlugin(
+            applicationContext,
+            flutterEngine.dartExecutor.binaryMessenger,
+        )
+
         pip = PipController(this, flutterEngine.dartExecutor.binaryMessenger)
+
+        engineChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "vidnexa/engine")
 
         channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL)
             .apply {
@@ -213,6 +318,8 @@ class MainActivity : AudioServiceFragmentActivity() {
         mediaSize = null
         mediaStore?.dispose()
         mediaStore = null
+        mediaTools?.dispose()
+        mediaTools = null
         pip?.dispose()
         pip = null
         channel?.setMethodCallHandler(null)

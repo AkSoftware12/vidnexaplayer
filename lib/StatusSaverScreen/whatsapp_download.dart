@@ -383,62 +383,7 @@ class _StatusSaverHomePageState extends State<StatusSaverHomePage>
     );
   }
 
-  Future<List<StatusItem>> _loadDirectStatuses() async {
-    final candidateDirs = <String>[
-      '/storage/emulated/0/WhatsApp/Media/.Statuses',
-      '/storage/emulated/0/WhatsApp Business/Media/.Statuses',
-      '/storage/emulated/0/Android/media/com.whatsapp/WhatsApp/Media/.Statuses',
-      '/storage/emulated/0/Android/media/com.whatsapp.w4b/WhatsApp Business/Media/.Statuses',
-    ];
-
-    final files = <FileSystemEntity>[];
-
-    for (final dirPath in candidateDirs) {
-      final dir = Directory(dirPath);
-      if (!await dir.exists()) continue;
-
-      try {
-        files.addAll(await dir.list().toList());
-      } catch (error) {
-        // Logged, not swallowed. This is where Android's scoped-storage block
-        // actually surfaces, and an empty `catch` here is what made the screen
-        // look like "WhatsApp has no statuses" rather than "this path is not
-        // readable on your Android version" — which sent the diagnosis in
-        // entirely the wrong direction.
-        debugPrint('StatusSaver: cannot list $dirPath — $error');
-      }
-    }
-
-    final statuses = files
-        .whereType<File>()
-        .where((file) {
-      final name =
-      file.path.split(Platform.pathSeparator).last.toLowerCase();
-      return name.endsWith('.jpg') ||
-          name.endsWith('.jpeg') ||
-          name.endsWith('.png') ||
-          name.endsWith('.webp') ||
-          name.endsWith('.mp4');
-    })
-        .map((file) {
-      final stat = file.statSync();
-      final name = file.path.split(Platform.pathSeparator).last;
-
-      return StatusItem(
-        name: name,
-        modifiedAt: stat.modified,
-        isVideo: name.toLowerCase().endsWith('.mp4'),
-        localFile: file,
-      );
-    })
-        .toList()
-      ..sort(
-            (a, b) => (b.modifiedAt ?? DateTime(1970))
-            .compareTo(a.modifiedAt ?? DateTime(1970)),
-      );
-
-    return statuses;
-  }
+  Future<List<StatusItem>> _loadDirectStatuses() => _listDirectStatuses();
 
   void _indexStatuses(List<StatusItem> statuses) {
     _statusById
@@ -600,66 +545,8 @@ class _StatusSaverHomePageState extends State<StatusSaverHomePage>
     }
   }
 
-  Future<DocumentFile?> _resolveStatusesDirectory(DocumentFile selected) async {
-    if (!selected.exists || !selected.isDirectory) return null;
-
-    if (selected.name == '.Statuses') {
-      return selected;
-    }
-
-    Future<DocumentFile?> child(DocumentFile parent, String name) =>
-        parent.find(name);
-
-    final directStatuses = await child(selected, '.Statuses');
-    if (directStatuses != null && directStatuses.isDirectory) {
-      return directStatuses;
-    }
-
-    final mediaDir = await child(selected, 'Media');
-    if (mediaDir != null && mediaDir.isDirectory) {
-      final statuses = await child(mediaDir, '.Statuses');
-      if (statuses != null && statuses.isDirectory) return statuses;
-    }
-
-    final whatsappDir = await child(selected, 'WhatsApp');
-    if (whatsappDir != null && whatsappDir.isDirectory) {
-      final media = await child(whatsappDir, 'Media');
-      final statuses = media == null ? null : await child(media, '.Statuses');
-      if (statuses != null && statuses.isDirectory) return statuses;
-    }
-
-    final businessDir = await child(selected, 'WhatsApp Business');
-    if (businessDir != null && businessDir.isDirectory) {
-      final media = await child(businessDir, 'Media');
-      final statuses = media == null ? null : await child(media, '.Statuses');
-      if (statuses != null && statuses.isDirectory) return statuses;
-    }
-
-    final androidDir = await child(selected, 'Android');
-    final mediaRoot = androidDir == null
-        ? await child(selected, 'media')
-        : await child(androidDir, 'media');
-
-    if (mediaRoot != null && mediaRoot.isDirectory) {
-      for (final packageName in ['com.whatsapp', 'com.whatsapp.w4b']) {
-        final packageDir = await child(mediaRoot, packageName);
-        if (packageDir == null || !packageDir.isDirectory) continue;
-
-        for (final appDirName in ['WhatsApp', 'WhatsApp Business']) {
-          final appDir = await child(packageDir, appDirName);
-          if (appDir == null || !appDir.isDirectory) continue;
-
-          final media = await child(appDir, 'Media');
-          if (media == null || !media.isDirectory) continue;
-
-          final statuses = await child(media, '.Statuses');
-          if (statuses != null && statuses.isDirectory) return statuses;
-        }
-      }
-    }
-
-    return null;
-  }
+  Future<DocumentFile?> _resolveStatusesDirectory(DocumentFile selected) =>
+      _findStatusesDirectory(selected);
 
   Future<void> _refresh() async {
     if (_refreshing) return;
@@ -2038,4 +1925,186 @@ String _formatDate(DateTime date) {
   final minute = date.minute.toString().padLeft(2, '0');
   final suffix = date.hour >= 12 ? 'PM' : 'AM';
   return '$day/$month/$year  $hour:$minute $suffix';
+}
+
+/// Statuses in WhatsApp's own folders, readable directly (Android 10 and
+/// below, or where the path is still exposed). Newest first; empty when the
+/// folders cannot be listed.
+Future<List<StatusItem>> _listDirectStatuses() async {
+  final candidateDirs = <String>[
+    '/storage/emulated/0/WhatsApp/Media/.Statuses',
+    '/storage/emulated/0/WhatsApp Business/Media/.Statuses',
+    '/storage/emulated/0/Android/media/com.whatsapp/WhatsApp/Media/.Statuses',
+    '/storage/emulated/0/Android/media/com.whatsapp.w4b/WhatsApp Business/Media/.Statuses',
+  ];
+
+  final files = <FileSystemEntity>[];
+
+  for (final dirPath in candidateDirs) {
+    final dir = Directory(dirPath);
+    if (!await dir.exists()) continue;
+
+    try {
+      files.addAll(await dir.list().toList());
+    } catch (error) {
+      // Logged, not swallowed. This is where Android's scoped-storage block
+      // actually surfaces, and an empty `catch` here is what made the screen
+      // look like "WhatsApp has no statuses" rather than "this path is not
+      // readable on your Android version" — which sent the diagnosis in
+      // entirely the wrong direction.
+      debugPrint('StatusSaver: cannot list $dirPath — $error');
+    }
+  }
+
+  final statuses = files
+      .whereType<File>()
+      .where((file) {
+    final name =
+    file.path.split(Platform.pathSeparator).last.toLowerCase();
+    return name.endsWith('.jpg') ||
+        name.endsWith('.jpeg') ||
+        name.endsWith('.png') ||
+        name.endsWith('.webp') ||
+        name.endsWith('.mp4');
+  })
+      .map((file) {
+    final stat = file.statSync();
+    final name = file.path.split(Platform.pathSeparator).last;
+
+    return StatusItem(
+      name: name,
+      modifiedAt: stat.modified,
+      isVideo: name.toLowerCase().endsWith('.mp4'),
+      localFile: file,
+    );
+  })
+      .toList()
+    ..sort(
+          (a, b) => (b.modifiedAt ?? DateTime(1970))
+          .compareTo(a.modifiedAt ?? DateTime(1970)),
+    );
+
+  return statuses;
+}
+
+/// WhatsApp's `.Statuses` folder inside the folder the user granted — which
+/// may be that folder itself, or WhatsApp's media root, Android/media, …
+Future<DocumentFile?> _findStatusesDirectory(DocumentFile selected) async {
+  if (!selected.exists || !selected.isDirectory) return null;
+
+  if (selected.name == '.Statuses') {
+    return selected;
+  }
+
+  Future<DocumentFile?> child(DocumentFile parent, String name) =>
+      parent.find(name);
+
+  final directStatuses = await child(selected, '.Statuses');
+  if (directStatuses != null && directStatuses.isDirectory) {
+    return directStatuses;
+  }
+
+  final mediaDir = await child(selected, 'Media');
+  if (mediaDir != null && mediaDir.isDirectory) {
+    final statuses = await child(mediaDir, '.Statuses');
+    if (statuses != null && statuses.isDirectory) return statuses;
+  }
+
+  final whatsappDir = await child(selected, 'WhatsApp');
+  if (whatsappDir != null && whatsappDir.isDirectory) {
+    final media = await child(whatsappDir, 'Media');
+    final statuses = media == null ? null : await child(media, '.Statuses');
+    if (statuses != null && statuses.isDirectory) return statuses;
+  }
+
+  final businessDir = await child(selected, 'WhatsApp Business');
+  if (businessDir != null && businessDir.isDirectory) {
+    final media = await child(businessDir, 'Media');
+    final statuses = media == null ? null : await child(media, '.Statuses');
+    if (statuses != null && statuses.isDirectory) return statuses;
+  }
+
+  final androidDir = await child(selected, 'Android');
+  final mediaRoot = androidDir == null
+      ? await child(selected, 'media')
+      : await child(androidDir, 'media');
+
+  if (mediaRoot != null && mediaRoot.isDirectory) {
+    for (final packageName in ['com.whatsapp', 'com.whatsapp.w4b']) {
+      final packageDir = await child(mediaRoot, packageName);
+      if (packageDir == null || !packageDir.isDirectory) continue;
+
+      for (final appDirName in ['WhatsApp', 'WhatsApp Business']) {
+        final appDir = await child(packageDir, appDirName);
+        if (appDir == null || !appDir.isDirectory) continue;
+
+        final media = await child(appDir, 'Media');
+        if (media == null || !media.isDirectory) continue;
+
+        final statuses = await child(media, '.Statuses');
+        if (statuses != null && statuses.isDirectory) return statuses;
+      }
+    }
+  }
+
+  return null;
+}
+
+/// Newest WhatsApp statuses for the Home screen's preview row, read the same
+/// two ways the Status Saver screen reads them — the folder the user granted
+/// there, else WhatsApp's folders directly — and never prompting for either.
+///
+/// `null` when the app has no way in yet (the row then offers to connect);
+/// an empty list when it has access and there is simply nothing posted.
+///
+/// Throws when the folder could not be read this time (see below), so the
+/// caller can keep what it already shows instead of taking a failed read for
+/// "not connected".
+Future<List<StatusItem>?> loadWhatsAppStatusPreview({int limit = 8}) async {
+  // docman runs one document call at a time and rejects the rest with
+  // "AlreadyRunning". Coming back from the Status Saver screen, that screen
+  // is usually still finishing its own thumbnails — so wait and try again.
+  for (var attempt = 0;; attempt++) {
+    try {
+      return await _readStatusPreview(limit);
+    } catch (e) {
+      final busy = e.toString().contains('AlreadyRunning');
+      if (!busy || attempt >= 8) {
+        debugPrint('Status preview failed: $e');
+        rethrow;
+      }
+      await Future<void>.delayed(Duration(milliseconds: 300 + attempt * 200));
+    }
+  }
+}
+
+Future<List<StatusItem>?> _readStatusPreview(int limit) async {
+  final prefs = await SharedPreferences.getInstance();
+  final savedUri = prefs.getString(_prefsTreeUriKey);
+  if (savedUri != null && savedUri.isNotEmpty) {
+    final granted = await DocumentFile(uri: savedUri).get();
+    if (granted != null && granted.exists && granted.isDirectory) {
+      final dir = await _findStatusesDirectory(granted);
+      if (dir == null) return const [];
+      final files = await dir.listDocuments(
+        extensions: const ['jpg', 'jpeg', 'png', 'webp', 'mp4'],
+      );
+      final items = files
+          .where((file) => file.isFile && !file.name.startsWith('.'))
+          .map((file) => StatusItem(
+                name: file.name,
+                modifiedAt: file.lastModifiedDate,
+                isVideo: file.name.toLowerCase().endsWith('.mp4'),
+                document: file,
+              ))
+          .toList()
+        ..sort((a, b) => (b.modifiedAt ?? DateTime(1970))
+            .compareTo(a.modifiedAt ?? DateTime(1970)));
+      return items.take(limit).toList();
+    }
+  }
+
+  final direct = await _listDirectStatuses();
+  if (direct.isNotEmpty) return direct.take(limit).toList();
+  return null;
 }

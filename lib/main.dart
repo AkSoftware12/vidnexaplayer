@@ -25,7 +25,9 @@ import 'package:videoplayer/Analytics/screen_analytics.dart';
 import 'package:videoplayer/Notification/local_notifications.dart';
 import 'package:videoplayer/Notification/new_media_digest.dart';
 import 'package:videoplayer/Notification/notification_store.dart';
+import 'package:videoplayer/Notification/push_preference.dart';
 import 'package:videoplayer/Utils/app_palette.dart';
+import 'package:videoplayer/Utils/engine_release.dart';
 import 'package:videoplayer/video_intent_service.dart';
 
 import 'DarkMode/dark_mode.dart';
@@ -116,7 +118,12 @@ Future<void> main() async {
   // and buried real crashes among entries the user never noticed.
   //
   // Nothing stops being reported; these appear under "Non-fatals".
-  FlutterError.onError = FirebaseCrashlytics.instance.recordFlutterError;
+  FlutterError.onError = (details) {
+    // Debug builds also print it — otherwise a layout error only shows up as
+    // a blank screen, with nothing in logcat to say why.
+    if (kDebugMode) FlutterError.presentError(details);
+    FirebaseCrashlytics.instance.recordFlutterError(details);
+  };
 
   // Left as fatal on purpose. Unlike the handler above, this catches errors
   // that escaped every zone — a much smaller and genuinely more serious set.
@@ -131,6 +138,9 @@ Future<void> main() async {
   final localeProvider = LocaleProvider();
 
   await _initCritical(themeProvider, localeProvider);
+
+  // MainActivity asks this when the app is closed; see EngineRelease.
+  EngineRelease.register();
 
   runApp(
     MultiProvider(
@@ -443,6 +453,11 @@ class NotificationService {
         if (kDebugMode) debugPrint('🔁 FCM Token refreshed: $newToken');
         // TODO: send to backend or save prefs
       });
+
+      // Turned off in Profile → Notifications: asking for a token here would
+      // quietly re-register the device it was turned off on.
+      await PushPreference.load();
+      if (!PushPreference.enabled.value) return;
 
       // ✅ Get token safely (SERVICE_NOT_AVAILABLE won't crash)
       final token = await _retryGetToken();

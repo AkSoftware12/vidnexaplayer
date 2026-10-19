@@ -9,8 +9,8 @@ import 'package:provider/provider.dart';
 
 import '../../../../NotifyListeners/LanguageProvider/device_strings.dart';
 import '../../../../NotifyListeners/LanguageProvider/language_provider.dart';
-import '../../../../Utils/color.dart';
 import '../controllers/gallery_controller.dart';
+import '../services/gallery_favourites.dart';
 import '../widgets/gallery_dialog.dart';
 
 /// Full-screen viewer: a pinch-zoomable pager over the loaded photos.
@@ -66,7 +66,7 @@ class _PhotoViewerPageState extends State<PhotoViewerPage> {
   /// and forgets lookups that have scrolled well out of range.
   void _prefetchAround(int index) {
     final controller = context.read<GalleryController>();
-    final photos = controller.photos;
+    final photos = controller.viewable;
     if (photos.isEmpty) return;
 
     final keep = <String>{
@@ -99,7 +99,7 @@ class _PhotoViewerPageState extends State<PhotoViewerPage> {
   Future<void> _confirmDelete() async {
     final controller = context.read<GalleryController>();
     final lang = context.read<LocaleProvider>().locale.languageCode;
-    final photos = controller.photos;
+    final photos = controller.viewable;
     if (_index >= photos.length) return;
 
     final photoId = photos[_index].id;
@@ -136,7 +136,7 @@ class _PhotoViewerPageState extends State<PhotoViewerPage> {
     // normal outcome, not an error — say nothing and leave them where they are.
     if (deleted == 0) return;
 
-    final remaining = controller.photos.length;
+    final remaining = controller.viewable.length;
     if (remaining == 0) {
       Navigator.pop(context);
       return;
@@ -149,7 +149,7 @@ class _PhotoViewerPageState extends State<PhotoViewerPage> {
 
   Future<void> _share() async {
     final controller = context.read<GalleryController>();
-    final photos = controller.photos;
+    final photos = controller.viewable;
     if (_index >= photos.length) return;
     await controller.sharePhotoIds([photos[_index].id]);
   }
@@ -158,7 +158,7 @@ class _PhotoViewerPageState extends State<PhotoViewerPage> {
   Widget build(BuildContext context) {
     final controller = context.watch<GalleryController>();
     final lang = context.watch<LocaleProvider>().locale.languageCode;
-    final photos = controller.photos;
+    final photos = controller.viewable;
 
     if (photos.isEmpty) {
       return const Scaffold(
@@ -186,6 +186,21 @@ class _PhotoViewerPageState extends State<PhotoViewerPage> {
           ),
         ),
         actions: [
+          ValueListenableBuilder<Set<String>>(
+            valueListenable: GalleryFavourites.instance.ids,
+            builder: (_, favs, __) {
+              final id = photos.isEmpty ? null : photos[_index.clamp(0, photos.length - 1)].id;
+              final on = id != null && favs.contains(id);
+              return IconButton(
+                tooltip: DeviceStrings.t(lang, 'gallery_favourite'),
+                icon: Icon(
+                  on ? Icons.favorite_rounded : Icons.favorite_border_rounded,
+                  color: on ? const Color(0xFFFF4D6D) : Colors.white,
+                ),
+                onPressed: id == null ? null : () => GalleryFavourites.instance.toggle(id),
+              );
+            },
+          ),
           IconButton(
             icon: const Icon(Icons.share_outlined, color: Colors.white),
             onPressed: _share,
@@ -278,30 +293,32 @@ class _ViewerImage extends StatefulWidget {
 class _ViewerImageState extends State<_ViewerImage> {
   late final Future<Uint8List?> _thumbnail;
 
+  /// The grid's bytes when they are already in memory — the usual case after
+  /// a tap. Seeded as the builder's initial data so the photo is on screen on
+  /// the very first frame (and through the hero flight) instead of a spinner
+  /// for the frame a future takes to resolve.
+  late final Uint8List? _cached;
+
   @override
   void initState() {
     super.initState();
     // The grid's own size, so this is normally a hit in its thumbnail cache.
-    _thumbnail = widget.controller.thumbnail(widget.photoId);
+    _cached = widget.controller.cachedThumbnail(widget.photoId);
+    _thumbnail = _cached != null
+        ? Future.value(_cached)
+        : widget.controller.thumbnail(widget.photoId);
   }
 
   Widget _placeholder() {
     return FutureBuilder<Uint8List?>(
       future: _thumbnail,
+      initialData: _cached,
       builder: (context, snapshot) {
         final bytes = snapshot.data;
-        if (bytes == null) {
-          return Center(
-            child: SizedBox(
-              width: 24.sp,
-              height: 24.sp,
-              child: CircularProgressIndicator(
-                strokeWidth: 2,
-                color: ColorSelect.maineColor,
-              ),
-            ),
-          );
-        }
+        // No spinner: on the rare miss the black page is only up for the
+        // moment the thumbnail takes, and a spinner flashing there read as
+        // "loading" on every tap.
+        if (bytes == null) return const SizedBox.expand();
         return Image.memory(
           bytes,
           fit: BoxFit.contain,

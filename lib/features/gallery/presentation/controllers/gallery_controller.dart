@@ -11,6 +11,7 @@ import '../../domain/entities/photo_album.dart';
 import '../../domain/entities/photo_entity.dart';
 import '../../domain/entities/photo_section.dart';
 import '../../domain/repositories/gallery_repository.dart';
+import '../services/gallery_favourites.dart';
 import '../services/photo_signature_service.dart';
 
 /// Drives one browsing surface — either the whole library ([albumId] null) or
@@ -28,7 +29,9 @@ class GalleryController extends ChangeNotifier with WidgetsBindingObserver {
   GalleryController({
     required GalleryRepository repository,
     this.albumId,
-  }) : _repository = repository;
+    GalleryFilter filter = GalleryFilter.all,
+  })  : _repository = repository,
+        _filter = filter;
 
   static const _pageSize = 120;
   static const _densityPrefKey = 'gallery_grid_density';
@@ -52,6 +55,92 @@ class GalleryController extends ChangeNotifier with WidgetsBindingObserver {
 
   final List<PhotoEntity> _photos = [];
   List<PhotoEntity> get photos => List.unmodifiable(_photos);
+
+  /// What the photo viewer pages through: the photos only. Videos open in
+  /// the video player instead.
+  List<PhotoEntity> get viewable =>
+      List.unmodifiable(_photos.where((p) => !p.isVideo));
+
+  /// The Photos tab's chip. Album pages keep [GalleryFilter.all].
+  GalleryFilter _filter;
+  GalleryFilter get filter => _filter;
+
+  /// The "Screenshots" album the matching chip reads, found by name.
+  String? _screenshotsAlbumId;
+
+  /// Browsing shows photos and videos; the tools read photos only and do
+  /// not go through this controller.
+  GalleryKind get _kind => _filter == GalleryFilter.videos ? GalleryKind.videos : GalleryKind.all;
+
+  String? get _readAlbumId =>
+      albumId ?? (_filter == GalleryFilter.screenshots ? _screenshotsAlbumId : null);
+
+  /// The screenshots chip with no Screenshots album on the device shows
+  /// nothing rather than the whole library.
+  bool get _filterHasNoSource =>
+      albumId == null && _filter == GalleryFilter.screenshots && _screenshotsAlbumId == null;
+
+  Future<void> setFilter(GalleryFilter filter) async {
+    if (filter == _filter) return;
+    _filter = filter;
+    _selected.clear();
+    _selectionMode = false;
+    _photos.clear();
+    _sections = const [];
+    _loadingPhotos = true;
+    notifyListeners();
+    // Albums load in the background after the first page; the Screenshots
+    // chip needs them, so wait for them if the user is quicker.
+    if (filter == GalleryFilter.screenshots && _albums.isEmpty) {
+      await _albumsLoad;
+    }
+    await _loadFirstPage();
+    _loadingPhotos = false;
+    if (_disposed) return;
+    notifyListeners();
+  }
+
+  /// The background album read started by [init].
+  Future<void>? _albumsLoad;
+
+  void _onFavouritesChanged() {
+    if (_filter != GalleryFilter.favourites || _disposed) return;
+    _loadFirstPage().then((_) => notifyListeners());
+  }
+
+  /// "Select" on a day header: selects that day, or clears it when it is
+  /// already fully selected.
+  void toggleSection(PhotoSection section) {
+    final ids = section.photos.map((p) => p.id).toList();
+    final all = ids.every(_selected.contains);
+    if (all) {
+      _selected.removeAll(ids);
+    } else {
+      _selected.addAll(ids);
+    }
+    _selectionMode = _selected.isNotEmpty;
+    notifyListeners();
+  }
+
+  /// Hearts (or un-hearts, when all are already hearted) the selection.
+  Future<void> favouriteSelected() async {
+    final ids = _selected.toList();
+    final all = ids.every(GalleryFavourites.instance.contains);
+    await GalleryFavourites.instance.setAll(ids, !all);
+    clearSelection();
+  }
+
+  /// First album whose name contains [needle] (case-insensitive).
+  PhotoAlbum? albumNamed(String needle) {
+    final n = needle.toLowerCase();
+    for (final a in _albums) {
+      if (a.name.toLowerCase() == n) return a;
+    }
+    for (final a in _albums) {
+      if (a.name.toLowerCase().contains(n)) return a;
+    }
+    return null;
+  }
 
   List<PhotoSection> _sections = const [];
   List<PhotoSection> get sections => _sections;
@@ -103,10 +192,22 @@ class GalleryController extends ChangeNotifier with WidgetsBindingObserver {
       return;
     }
 
-    await _loadFirstPage();
+    // Photos first, everything else after: the grid is what the user is
+    // waiting for. Favourites only matter for the hearts (a small prefs read),
+    // and albums — one count query per album — only for the Albums tab and the
+    // Screenshots chip, so they arrive in the background and notify on their
+    // own.
+    await Future.wait([
+      _loadFirstPage(),
+      GalleryFavourites.instance.ensureLoaded(),
+    ]);
     if (_disposed) return;
-    if (albumId == null) await _loadAlbums();
-    if (_disposed) return;
+    GalleryFavourites.instance.ids.addListener(_onFavouritesChanged);
+    if (albumId == null) {
+      _albumsLoad = _loadAlbums().then((_) {
+        if (!_disposed) notifyListeners();
+      });
+    }
 
     // React to the library changing underneath us — this app saving an
     // enhance or a filter, the camera taking a shot, another app deleting a
@@ -179,20 +280,22 @@ class GalleryController extends ChangeNotifier with WidgetsBindingObserver {
     _selectionMode = false;
     notifyListeners();
 
-    await _loadFirstPage();
     if (albumId == null) await _loadAlbums();
+    await _loadFirstPage();
     notifyListeners();
   }
 
   Future<void> loadMore() async {
     if (_loadingPhotos || !_hasMore || !_permission.canRead) return;
+    if (_filter == GalleryFilter.favourites || _filterHasNoSource) return;
     _loadingPhotos = true;
     notifyListeners();
 
     final page = await _repository.loadPhotos(
-      albumId: albumId,
+      albumId: _readAlbumId,
       offset: _photos.length,
       limit: _pageSize,
+      kind: _kind,
     );
 
     _photos.addAll(page);
@@ -205,17 +308,38 @@ class GalleryController extends ChangeNotifier with WidgetsBindingObserver {
   Future<Uint8List?> thumbnail(String photoId) =>
       _repository.thumbnail(photoId, _density.thumbnailPx);
 
+  /// The grid's thumbnail if it is already in memory; see
+  /// [GalleryRepository.cachedThumbnail].
+  Uint8List? cachedThumbnail(String photoId) =>
+      _repository.cachedThumbnail(photoId, _density.thumbnailPx);
+
   /// First photo of [albumId], used as an album's cover. Reads a one-item page
   /// rather than a dedicated query — the datasource caches the resolved album
   /// path, so this is one MediaStore range read per album.
   Future<String?> coverPhotoFor(String albumId) async {
+    final covers = await coverPhotosFor(albumId, 1);
+    return covers.isEmpty ? null : covers.first;
+  }
+
+  /// The newest [count] items of [albumId] (null: the whole library), photos
+  /// and videos alike — a video's thumbnail is a frame.
+  Future<List<String>> coverPhotosFor(String? albumId, int count) async {
     final page = await _repository.loadPhotos(
       albumId: albumId,
       offset: 0,
-      limit: 1,
+      limit: count,
+      kind: GalleryKind.all,
     );
-    return page.isEmpty ? null : page.first.id;
+    return [for (final p in page) p.id];
   }
+
+  /// Photos only, for the slideshow.
+  Future<List<PhotoEntity>> photosOf(String? albumId, {int limit = 200}) =>
+      _repository.loadPhotos(albumId: albumId, offset: 0, limit: limit);
+
+  /// Item count in [albumId] (null: library), photos and videos.
+  Future<int> countOf(String? albumId, {GalleryKind kind = GalleryKind.all}) =>
+      _repository.photoCount(albumId: albumId, kind: kind);
 
   Future<File?> originalFile(String photoId) =>
       _repository.originalFile(photoId);
@@ -326,25 +450,45 @@ class GalleryController extends ChangeNotifier with WidgetsBindingObserver {
     _disposed = true;
     _reloadTimer?.cancel();
     _indexTimer?.cancel();
+    GalleryFavourites.instance.ids.removeListener(_onFavouritesChanged);
     _repository.stopWatchingLibrary(_onLibraryChanged);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
 
   Future<void> _loadFirstPage() async {
-    _photos.clear();
-    final page = await _repository.loadPhotos(
-      albumId: albumId,
-      offset: 0,
-      limit: _pageSize,
-    );
-    _photos.addAll(page);
-    _hasMore = page.length == _pageSize;
+    final List<PhotoEntity> page;
+    if (_filter == GalleryFilter.favourites) {
+      page = await _repository.loadByIds(GalleryFavourites.instance.ids.value.toList());
+      _hasMore = false;
+    } else if (_filterHasNoSource) {
+      page = const [];
+      _hasMore = false;
+    } else {
+      page = await _repository.loadPhotos(
+        albumId: _readAlbumId,
+        offset: 0,
+        limit: _pageSize,
+        kind: _kind,
+      );
+      _hasMore = page.length == _pageSize;
+    }
+    _photos
+      ..clear()
+      ..addAll(page);
     _rebuildSections();
   }
 
   Future<void> _loadAlbums() async {
-    _albums = await _repository.loadAlbums();
+    try {
+      _albums = await _repository.loadAlbums(kind: GalleryKind.all);
+    } catch (e) {
+      // Albums are extras for the grid; a failed read must not hold the
+      // whole page on its spinner.
+      debugPrint('[Gallery] loadAlbums failed: $e');
+      return;
+    }
+    _screenshotsAlbumId = albumNamed('screenshots')?.id;
   }
 
   Future<void> _restoreDensity() async {

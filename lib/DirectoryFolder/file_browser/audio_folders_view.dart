@@ -3,9 +3,9 @@ import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:on_audio_query_forked/on_audio_query.dart';
 import 'package:permission_handler/permission_handler.dart';
 
-import '../../LocalMusic/AUDIOCONTROLLER/global_audio_controller.dart';
+import '../../LocalMusic/MusicUi/music_ui.dart';
+import '../../LocalMusic/MusicUi/song_collection_page.dart';
 import '../../Utils/app_palette.dart';
-import 'file_kind.dart';
 import 'package:videoplayer/ads/ads_manager.dart';
 
 /// Music grouped by the folder each track actually sits in.
@@ -42,6 +42,13 @@ class AudioFoldersView extends StatefulWidget {
 
 class _AudioFoldersViewState extends State<AudioFoldersView> {
   final OnAudioQuery _query = OnAudioQuery();
+  final FeedAdController _feedAds = FeedAdController();
+
+  @override
+  void dispose() {
+    _feedAds.dispose();
+    super.dispose();
+  }
 
   List<_AudioFolder> _folders = const [];
   bool _loading = true;
@@ -136,71 +143,86 @@ class _AudioFoldersViewState extends State<AudioFoldersView> {
     return RefreshIndicator(
       color: widget.accent,
       onRefresh: _load,
-      child: ListView.separated(
-        padding: EdgeInsets.fromLTRB(12.w, 10.h, 12.w, 24.h),
-        itemCount: _folders.length,
-        separatorBuilder: (_, __) => SizedBox(height: 6.h),
+      child: ListView.builder(
+        padding: EdgeInsets.fromLTRB(16.w, 6.h, 16.w, 24.h),
+        itemCount: FeedAds.itemCount(_folders.length),
         itemBuilder: (context, i) {
-          final folder = _folders[i];
-          return Material(
-            color: AppPalette.card,
-            borderRadius: BorderRadius.circular(14.r),
-            child: InkWell(
-              borderRadius: BorderRadius.circular(14.r),
-              onTap: () => Navigator.push(
-                context,
-                MaterialPageRoute(
-                  settings: const RouteSettings(name: 'AudioFolderScreen'),
-                  builder: (_) => _AudioFolderPage(
-                    folder: folder,
-                    accent: widget.accent,
-                  ),
-                ),
+          if (FeedAds.isAd(i)) {
+            // Gap keeps the ad clear of the folder rows' tap targets.
+            return HybridAdSlot(
+              controller: _feedAds,
+              slotKey: i,
+              templateType: TemplateType.small,
+              padding: EdgeInsets.symmetric(vertical: 8.h),
+            );
+          }
+          final folder = _folders[FeedAds.contentIndex(i)];
+          return Padding(
+            padding: EdgeInsets.only(bottom: 8.h),
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(16),
+                boxShadow: MusicColors.cardShadow,
               ),
-              child: Padding(
-                padding: EdgeInsets.symmetric(
-                    horizontal: 12.w, vertical: 10.h),
-                child: Row(
-                  children: [
-                    Container(
-                      height: 42.sp,
-                      width: 42.sp,
-                      decoration: BoxDecoration(
-                        color: widget.accent.withValues(alpha: 0.14),
-                        borderRadius: BorderRadius.circular(12.r),
-                      ),
-                      child: Icon(Icons.folder_rounded,
-                          color: widget.accent, size: 22.sp),
+              child: Material(
+                color: MusicColors.card,
+                borderRadius: BorderRadius.circular(16),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(16),
+                  onTap: () => Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      settings: const RouteSettings(name: 'AudioFolderScreen'),
+                      builder: (_) => _AudioFolderPage(folder: folder),
                     ),
-                    SizedBox(width: 12.w),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            folder.name,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 13.sp,
-                              fontWeight: FontWeight.w700,
-                              color: AppPalette.textH,
-                            ),
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.all(10),
+                    child: Row(
+                      children: [
+                        Container(
+                          height: 46,
+                          width: 46,
+                          decoration: BoxDecoration(
+                            gradient: MusicGradients.tile(folder.path.hashCode),
+                            borderRadius: BorderRadius.circular(13),
                           ),
-                          SizedBox(height: 2.h),
-                          Text(
-                            '${folder.songs.length} ${widget.itemsSuffix}',
-                            style: TextStyle(
-                              fontSize: 10.5.sp,
-                              color: AppPalette.textS,
-                            ),
+                          child: const Icon(Icons.folder_rounded,
+                              color: Colors.white, size: 22),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                folder.name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontFamily: 'Poppins',
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: MusicColors.ink,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                '${folder.songs.length} ${widget.itemsSuffix}',
+                                style: TextStyle(
+                                  fontFamily: 'Poppins',
+                                  fontSize: 11,
+                                  color: MusicColors.muted,
+                                ),
+                              ),
+                            ],
                           ),
-                        ],
-                      ),
+                        ),
+                        Icon(Icons.chevron_right_rounded,
+                            size: 20, color: MusicColors.muted),
+                      ],
                     ),
-                    Icon(Icons.chevron_right_rounded,
-                        size: 18.sp, color: AppPalette.textS),
-                  ],
+                  ),
                 ),
               ),
             ),
@@ -278,93 +300,25 @@ class _AudioFolder {
   }
 }
 
-/// Track list for one folder. Tapping hands the whole folder to
-/// [GlobalAudioController] as the queue, so next/previous stay inside it.
+/// Track list for one folder, in the music screens' style. Playing hands the
+/// whole folder to [GlobalAudioController] as the queue, so next/previous
+/// stay inside it.
 class _AudioFolderPage extends StatelessWidget {
-  const _AudioFolderPage({required this.folder, required this.accent});
+  const _AudioFolderPage({required this.folder});
 
   final _AudioFolder folder;
-  final Color accent;
 
   @override
   Widget build(BuildContext context) {
-    AppPalette.sync(context);
-    final audio = GlobalAudioController();
-
-    return Scaffold(
-      backgroundColor: AppPalette.surface,
-      appBar: AppBar(
-        title: Text(
-          folder.name,
-          style: TextStyle(fontSize: 15.sp, fontWeight: FontWeight.w800),
-        ),
-      ),
-      body: ListView.separated(
-        padding: EdgeInsets.fromLTRB(12.w, 10.h, 12.w, 24.h),
-        itemCount: folder.songs.length,
-        separatorBuilder: (_, __) => SizedBox(height: 6.h),
-        itemBuilder: (context, i) {
-          final song = folder.songs[i];
-          return Material(
-            color: AppPalette.card,
-            borderRadius: BorderRadius.circular(14.r),
-            child: InkWell(
-              borderRadius: BorderRadius.circular(14.r),
-              onTap: () => audio.playSongs(folder.songs, i),
-              child: Padding(
-                padding: EdgeInsets.symmetric(
-                    horizontal: 12.w, vertical: 10.h),
-                child: Row(
-                  children: [
-                    Container(
-                      height: 42.sp,
-                      width: 42.sp,
-                      decoration: BoxDecoration(
-                        color: accent.withValues(alpha: 0.14),
-                        borderRadius: BorderRadius.circular(12.r),
-                      ),
-                      child: Icon(Icons.music_note_rounded,
-                          color: accent, size: 22.sp),
-                    ),
-                    SizedBox(width: 12.w),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            song.title,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 13.sp,
-                              fontWeight: FontWeight.w600,
-                              color: AppPalette.textH,
-                            ),
-                          ),
-                          SizedBox(height: 2.h),
-                          Text(
-                            [
-                              song.artist ?? '',
-                              formatBytes(song.size),
-                            ].where((s) => s.isNotEmpty).join(' · '),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 10.5.sp,
-                              color: AppPalette.textS,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    Icon(Icons.play_arrow_rounded,
-                        size: 20.sp, color: accent),
-                  ],
-                ),
-              ),
-            ),
-          );
-        },
+    return MusicSongsPage(
+      title: folder.name,
+      icon: Icons.folder_rounded,
+      gradient: MusicGradients.tile(folder.path.hashCode),
+      body: MusicSongsBody(
+        songs: folder.songs,
+        source: folder.name,
+        emptyIcon: Icons.folder_off_rounded,
+        emptyText: '',
       ),
     );
   }

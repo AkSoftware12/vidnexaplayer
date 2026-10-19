@@ -16,7 +16,13 @@ class PhotoEntity {
   final DateTime modifiedAt;
   final String? mimeType;
 
+  /// Videos appear on the browsing surfaces only (see `GalleryKind`).
+  final bool isVideo;
+  final Duration duration;
+
   const PhotoEntity({
+    this.isVideo = false,
+    this.duration = Duration.zero,
     required this.id,
     required this.fileName,
     this.relativePath,

@@ -88,6 +88,7 @@ class _HomeBottomNavigationState extends State<HomeBottomNavigation> {
   String? userName;
   String userImage = "";
 
+
   // NOTE: the old `_toggleTheme()` here was dead code that only wrote a
   // SharedPreferences flag and called `markNeedsBuild()` — it never told
   // ThemeProvider anything, so nothing on screen changed. The working toggle
@@ -111,6 +112,7 @@ class _HomeBottomNavigationState extends State<HomeBottomNavigation> {
     );
 
     advancedStatusCheck(newVersion);
+
 
     // ⭐ Rating prompt now lives HERE (on the home screen) as a bottom sheet,
     // instead of on the splash screen. A small delay lets the home settle (and
@@ -226,9 +228,23 @@ class _HomeBottomNavigationState extends State<HomeBottomNavigation> {
     }
   }
 
+  /// The VIDNEXA PLAYER wordmark in the app bar.
+  Widget _logo() {
+    return Image.network(
+      'https://cdn.vidnexaplayer.com/images/logo_text.webp',
+      fit: BoxFit.contain,
+      // Offline (or CDN down) an Image.network with no errorBuilder rethrows
+      // its SocketException through FlutterError.onError, and Crashlytics
+      // logs that as a fatal. Same mark ships in the APK, so falling back to
+      // it is invisible to the user and cannot fail.
+      errorBuilder: (_, __, ___) => Image.asset('assets/logo_blue_text.png'),
+    );
+  }
+
   /// Shows the "exit app?" confirmation with a bounce-in animation,
-  /// blurred backdrop. No ad: AdMob policy rules out ads inside dialogs and
-  /// on app exit.
+  /// blurred backdrop. It carries a small native ad at the top, kept clear
+  /// of the buttons so an Exit tap cannot land on it. No interstitial here:
+  /// a full-screen ad on the way out is AdMob's "ad after the app has closed".
   ///
   /// Called from [PopScope.onPopInvokedWithResult]; `WillPopScope` is never
   /// invoked with `android:enableOnBackInvokedCallback="true"` (Android 13+),
@@ -289,6 +305,14 @@ class _HomeBottomNavigationState extends State<HomeBottomNavigation> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
+            // Native only, at the top: the title, text and divider sit
+            // between it and the buttons. Collapses to nothing for premium
+            // users or when no ad is ready.
+            const HybridAdSlot(
+              templateType: TemplateType.small,
+              sequence: [AdKind.native],
+              padding: EdgeInsets.only(bottom: 12),
+            ),
             // Icon in soft red circle
             Container(
               padding: EdgeInsets.all(12.sp),
@@ -432,9 +456,53 @@ class _HomeBottomNavigationState extends State<HomeBottomNavigation> {
         // Photos / Albums / Tools tabs); stacking this one above it would
         // spend two bars of height on chrome.
         appBar: currentPage == _galleryTab ? null : AppBar(
-          backgroundColor: AppPalette.surface,
+          backgroundColor: Colors.transparent,
           elevation: 0,
+          scrolledUnderElevation: 0,
+          surfaceTintColor: Colors.transparent,
           automaticallyImplyLeading: false,
+          // Blue at the very top (behind the status bar) fading down into the
+          // screen's own background, so the bar has no visible bottom edge —
+          // it just runs into the page. White status-bar icons on the blue.
+          // SizedBox.expand: a childless DecoratedBox sizes itself to nothing
+          // here and the gradient never showed.
+          //
+          // Light: the "deep blue to white" reference, sampled stop by stop.
+          // Dark: the same blue thinning out over the dark page instead —
+          // the pale blues of the light ramp glare there.
+          flexibleSpace: SizedBox.expand(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: AppPalette.isDark
+                    ? LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [
+                          const Color(0xFF064DC8),
+                          const Color(0xFF025FED).withValues(alpha: 0.75),
+                          const Color(0xFF1274FD).withValues(alpha: 0.35),
+                          AppPalette.surface,
+                        ],
+                        stops: const [0.0, 0.2, 0.5, 0.85],
+                      )
+                    : LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [
+                          const Color(0xFF064DC8),
+                          const Color(0xFF025FED),
+                          const Color(0xFF1274FD),
+                          const Color(0xFF539DFD),
+                          const Color(0xFF9FC8FD),
+                          const Color(0xFFDEEAFB),
+                          AppPalette.surface,
+                        ],
+                        stops: const [0.0, 0.15, 0.25, 0.40, 0.55, 0.70, 0.82],
+                      ),
+              ),
+            ),
+          ),
+          systemOverlayStyle: SystemUiOverlayStyle.light,
           title: Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
@@ -495,17 +563,7 @@ class _HomeBottomNavigationState extends State<HomeBottomNavigation> {
               Flexible(
                 child: SizedBox(
                   height: 35.sp,
-                  child: Image.network(
-                    'https://cdn.vidnexaplayer.com/images/logo_text.webp',
-                    fit: BoxFit.contain,
-                    // Offline (or CDN down) an Image.network with no
-                    // errorBuilder rethrows its SocketException through
-                    // FlutterError.onError, and Crashlytics logs that as a
-                    // fatal. Same mark ships in the APK, so falling back to
-                    // it is invisible to the user and cannot fail.
-                    errorBuilder: (_, __, ___) =>
-                        Image.asset('assets/logo_blue_text.png'),
-                  ),
+                  child: _logo(),
                 ),
               ),
 
@@ -567,10 +625,6 @@ class _HomeBottomNavigationState extends State<HomeBottomNavigation> {
                         ),
                       ),
                     ),
-                        // The monthly plan is new in this release.
-                        const Positioned(
-                            top: -3, right: -3,
-                            child: NewDot(NewFeature.pro)),
                       ],
                     ),
                     const SizedBox(width: 8),
@@ -591,6 +645,9 @@ class _HomeBottomNavigationState extends State<HomeBottomNavigation> {
                     child: Container(
                       decoration: BoxDecoration(
                         color: Colors.grey.shade100,
+                        // Faint outline so the pale button keeps its shape on the
+                        // light end of the bar gradient.
+                        border: Border.all(color: const Color(0xFFDDE3EE)),
                         borderRadius: BorderRadius.circular(12),
                       ),
                       padding: const EdgeInsets.all(8),
@@ -607,15 +664,15 @@ class _HomeBottomNavigationState extends State<HomeBottomNavigation> {
                         child: Container(
                           decoration: BoxDecoration(
                             color: Colors.grey.shade100,
+                            // Faint outline so the pale button keeps its shape on the
+                            // light end of the bar gradient.
+                            border: Border.all(color: const Color(0xFFDDE3EE)),
                             borderRadius: BorderRadius.circular(12),
                           ),
                           padding: const EdgeInsets.all(8),
                           child: const Icon(Icons.language_rounded, color: Colors.black),
                         ),
                       ),
-                      // Until the picker is opened once after new languages
-                      // shipped.
-                      const Positioned(top: 2, right: 2, child: NewDot(NewFeature.languages)),
                     ],
                   ),
                   const SizedBox(width: 8),
@@ -634,6 +691,9 @@ class _HomeBottomNavigationState extends State<HomeBottomNavigation> {
                         child: Container(
                           decoration: BoxDecoration(
                             color: Colors.grey.shade100,
+                            // Faint outline so the pale button keeps its shape on the
+                            // light end of the bar gradient.
+                            border: Border.all(color: const Color(0xFFDDE3EE)),
                             borderRadius: BorderRadius.circular(12),
                           ),
                           padding: const EdgeInsets.all(8),
@@ -713,7 +773,10 @@ class _HomeBottomNavigationState extends State<HomeBottomNavigation> {
           mainAxisSize: MainAxisSize.min,
           children: [
             // Gap keeps the ad's button off the tab bar (accidental clicks).
-            const BottomBannerBar(padding: EdgeInsets.only(bottom: 8)),
+            const BottomBannerBar(
+              padding: EdgeInsets.only(bottom: 8),
+              safeArea: false,
+            ),
 
             const MiniPlayer(),   // 👈 YAHI ADD KARNA HAI
 
@@ -1169,7 +1232,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     iconBg: const Color(0xff0891B2),
                     title: t('drawer_language'),
                     subtitle: t('drawer_language_sub'),
-                    badge: const NewBadge(NewFeature.languages),
                     onTap: () {
                       showLanguagePickerSheet(context, isDark: isNightMode);
                     },

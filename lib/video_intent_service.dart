@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 
 import 'LocalMusic/AUDIOCONTROLLER/global_audio_controller.dart';
 import 'VideoPLayer/4kPlayer/4k_player.dart';
+import 'ads/fullscreen_ads.dart';
 import 'app_globals.dart';
 
 /// Media handed to the app by another app via "Open with", plus the
@@ -105,7 +106,22 @@ class VideoIntentService {
   ///
   /// The native side returns the raw uri (plus mimeType/name) — media_kit can
   /// open content uris directly, so nothing is copied into the cache directory.
-  static Future<bool> fetchLaunchUri() async {
+  static Future<bool> fetchLaunchUri() => _launchFetch ??= _fetchLaunchUri();
+
+  static Future<bool>? _launchFetch;
+
+  /// Waits for [fetchLaunchUri] to answer, so the splash knows whether this
+  /// launch came from "Open with" before it decides on an App Open ad. The
+  /// fetch is started from `MyApp.initState` and not awaited there.
+  static Future<void> launchUriSettled() async {
+    final fetch = _launchFetch;
+    if (fetch == null) return;
+    try {
+      await fetch.timeout(const Duration(seconds: 2));
+    } catch (_) {}
+  }
+
+  static Future<bool> _fetchLaunchUri() async {
     try {
       final raw = await _channel.invokeMethod('getVideoPath');
       debugPrint('VidnexaIntent: fetchLaunchUri got raw=$raw');
@@ -144,6 +160,10 @@ class VideoIntentService {
       final media = PendingIntentMedia.fromChannel(call.arguments);
       if (media == null) return;
 
+      // The app is coming to the front to play this file, not because the
+      // user returned to it: no App Open on top of the video.
+      AppOpenManager.instance.suppressForExternalOpen();
+
       if (!_bootComplete) {
         // Home isn't up yet — defer to `_pending` so this rides the same
         // sequenced path as `fetchLaunchUri()` instead of racing ahead of
@@ -177,6 +197,7 @@ class VideoIntentService {
               initialIndex: 0,
               // media_kit opens content:// and file:// uris directly.
               initialUrl: media.uri,
+              openedFromOtherApp: true,
             ),
           ),
         ),

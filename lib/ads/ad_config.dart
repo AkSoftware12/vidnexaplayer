@@ -50,29 +50,36 @@ class AdConfig {
   bool houseAdsEnabled = true; // offline / no-fill par apni apps ka promo
 
   // ---------- App Open ----------
+  // Minimize karke har baar wapas aane par App Open: koi cooldown nahi.
+  // Buffer 1: ek baar mein ek hi App Open dikhta hai, aur dikhne ke baad
+  // preloader agla khud load karta hai. 2 rakhne par doosra hamesha idle
+  // padha rehta tha (load hua, kabhi dikha nahi).
   int appOpenBufferSize = 1;
-  int appOpenCooldownSec = 240; // 4 min between App Opens
-  int appOpenMinBackgroundSec = 30; // quick app switches don't earn one
-  int splashWaitMs = 1500;
+  int appOpenCooldownSec = 0;
+  int appOpenMinBackgroundSec = 0;
+  // Pehli baar app khulne par ad load hone ka thoda zyada intezaar.
+  int splashWaitMs = 4000;
   Set<String> appOpenExcludedScreens = {};
 
   // ---------- Interstitial ----------
   int interstitialBufferSize = 1;
-  int interstitialIntervalSec = 90; // do interstitial ke beech kam se kam
+  int interstitialIntervalSec = 150; // do interstitial ke beech kam se kam (2.5 min)
   int interstitialScreenIntervalCount = 3; // har 3rd action par
   int fullscreenHardCooldownSec = 20; // kisi bhi fullscreen ad ke baad gap
   int interstitialSessionCap = 6; // ek session mein max (0 = koi limit nahi)
 
   // ---------- Native pool ----------
-  int nativeBufferTarget = 2;
+  // Ek spare native: agli screen ko turant mile. 2 rakhne par session ke
+  // end mein 2 natives bina dikhe pade rehte the.
+  int nativeBufferTarget = 1;
   int nativeMaxBuffer = 3;
-  int nativePrefetchThreshold = 1; // itne ya kam bache to refill
+  int nativePrefetchThreshold = 0; // pool khali ho tabhi refill
   int nativeWaitMs = 4000; // itni der native na mile to agla AdKind
   int feedStartPosition = 2; // list mein pehla ad kis index par
   int feedInterval = 6; // phir har kitne items baad
 
   // ---------- Banner ----------
-  int bannerBufferSize = 2; // next screen's bottom bar finds one ready
+  int bannerBufferSize = 1; // next screen's bottom bar finds one ready
   int bannerMaxRetry = 3;
 
   // ---------- Fallback order (pehli app jaisa) ----------
@@ -138,6 +145,13 @@ class AdConfig {
 class Ads {
   Ads._();
   static final AdConfig config = AdConfig();
+
+  /// Bumped whenever [AdConfig.isPremium] changes. On-screen slots listen to
+  /// it: they decide whether to show an ad when first built, and a slot that
+  /// stays mounted (the home shell's bottom banner) would otherwise keep its
+  /// ad after the user became premium — a purchase, or Play confirming the
+  /// entitlement a moment after start-up.
+  static final ValueNotifier<int> premiumChanged = ValueNotifier<int>(0);
 
   /// Koi bhi fullscreen ad (App Open / Interstitial) abhi dikh raha hai?
   static bool fullscreenShowing = false;

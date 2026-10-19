@@ -7,6 +7,7 @@ import 'package:flutter/services.dart' show MethodCall, MethodChannel;
 import 'package:photo_manager/photo_manager.dart';
 import '../../../../Utils/asset_file.dart';
 
+import '../../domain/entities/gallery_kind.dart';
 import '../../domain/entities/gallery_permission.dart';
 import '../../domain/entities/photo_album.dart';
 import '../../domain/entities/photo_entity.dart';
@@ -30,6 +31,12 @@ class GalleryAssetDatasource {
   /// The synthetic "all photos" container, cached separately because the
   /// Photos tab pages through it on every scroll.
   AssetPathEntity? _allPath;
+
+  /// The same two caches for photo+video and video-only reads (the browsing
+  /// surfaces). Kept apart from the image caches above so the tools' reads
+  /// can never pick up a video handle.
+  final Map<GalleryKind, Map<String, AssetPathEntity>> _kindPaths = {};
+  final Map<GalleryKind, AssetPathEntity> _kindAll = {};
 
   /// id -> asset, populated as pages are read. Thumbnail and file lookups key
   /// off this rather than round-tripping to MediaStore once per tile.
@@ -91,43 +98,82 @@ class GalleryAssetDatasource {
     };
   }
 
-  Future<List<PhotoAlbum>> loadAlbums() async {
+  static RequestType _requestType(GalleryKind kind) => switch (kind) {
+        GalleryKind.images => RequestType.image,
+        GalleryKind.all => RequestType.common,
+        GalleryKind.videos => RequestType.video,
+      };
+
+  /// [_newestFirst] plus the video side: no size floor, and no duration
+  /// ceiling (the default caps videos at a day).
+  FilterOptionGroup _filterFor(GalleryKind kind) => kind == GalleryKind.images
+      ? _newestFirst
+      : FilterOptionGroup(
+          imageOption: const FilterOption(sizeConstraint: SizeConstraint(ignoreSize: true)),
+          videoOption: const FilterOption(
+            sizeConstraint: SizeConstraint(ignoreSize: true),
+            // The plugin sends this as an int of milliseconds; anything past
+            // ~24.8 days overflows it and the whole query throws.
+            durationConstraint: DurationConstraint(max: Duration(days: 24)),
+          ),
+          createTimeCond: DateTimeCond.def().copyWith(ignore: true),
+          orders: const [OrderOption(type: OrderOptionType.createDate, asc: false)],
+        );
+
+  Future<List<PhotoAlbum>> loadAlbums({GalleryKind kind = GalleryKind.images}) async {
     final paths = await PhotoManager.getAssetPathList(
-      type: RequestType.image,
-      filterOption: _newestFirst,
+      type: _requestType(kind),
+      filterOption: _filterFor(kind),
     );
-    _paths
+    final cache = kind == GalleryKind.images ? _paths : (_kindPaths[kind] ??= {});
+    cache
       ..clear()
       ..addEntries(paths.map((path) => MapEntry(path.id, path)));
 
-    final albums = <PhotoAlbum>[];
-    for (final path in paths) {
-      if (path.isAll) continue;
-      albums.add(
-        PhotoAlbum(
-          id: path.id,
-          name: path.name,
-          assetCount: await path.assetCountAsync,
-          isAll: false,
-        ),
-      );
-    }
+    // Counts in parallel: one platform query per album, and awaiting them in
+    // turn made a library with 30 albums take 30 round trips.
+    final albums = await Future.wait([
+      for (final path in paths)
+        if (!path.isAll)
+          path.assetCountAsync.then(
+            (count) => PhotoAlbum(
+              id: path.id,
+              name: path.name,
+              assetCount: count,
+              isAll: false,
+            ),
+          ),
+    ]);
     albums.sort((a, b) => b.assetCount.compareTo(a.assetCount));
     return albums;
   }
 
-  Future<int> photoCount({String? albumId}) async {
-    final path = await _resolvePath(albumId);
+  Future<int> photoCount({String? albumId, GalleryKind kind = GalleryKind.images}) async {
+    final path = await _resolvePath(albumId, kind);
     if (path == null) return 0;
     return path.assetCountAsync;
+  }
+
+  /// Items by id, in the order given, skipping ones that no longer exist
+  /// (the Favourites filter).
+  Future<List<PhotoEntity>> loadByIds(List<String> ids) async {
+    final out = <PhotoEntity>[];
+    for (final id in ids) {
+      final asset = await _resolveAsset(id);
+      if (asset == null) continue;
+      out.add(_toEntity(asset));
+    }
+    out.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    return out;
   }
 
   Future<List<PhotoEntity>> loadPhotos({
     String? albumId,
     required int offset,
     required int limit,
+    GalleryKind kind = GalleryKind.images,
   }) async {
-    final path = await _resolvePath(albumId);
+    final path = await _resolvePath(albumId, kind);
     if (path == null) return const [];
 
     final assets = await path.getAssetListRange(
@@ -142,6 +188,9 @@ class GalleryAssetDatasource {
     }
     return photos;
   }
+
+  Uint8List? cachedThumbnail(String photoId, int pixelSize) =>
+      _thumbnails.get('$photoId@$pixelSize');
 
   Future<Uint8List?> thumbnail(String photoId, int pixelSize) async {
     final key = '$photoId@$pixelSize';
@@ -310,6 +359,8 @@ class GalleryAssetDatasource {
     }
     _paths.clear();
     _allPath = null;
+    _kindPaths.clear();
+    _kindAll.clear();
   }
 
   /// Calls [onChanged] whenever the device's photo library changes.
@@ -380,11 +431,41 @@ class GalleryAssetDatasource {
   void invalidateAlbums() {
     _paths.clear();
     _allPath = null;
+    _kindPaths.clear();
+    _kindAll.clear();
   }
 
   void releaseMemory() => _thumbnails.clear();
 
-  Future<AssetPathEntity?> _resolvePath(String? albumId) async {
+  Future<AssetPathEntity?> _resolvePath(
+    String? albumId, [
+    GalleryKind kind = GalleryKind.images,
+  ]) async {
+    if (kind != GalleryKind.images) {
+      if (albumId == null) {
+        final cached = _kindAll[kind];
+        if (cached != null) return cached;
+        final paths = await PhotoManager.getAssetPathList(
+          type: _requestType(kind),
+          onlyAll: true,
+          filterOption: _filterFor(kind),
+        );
+        if (paths.isEmpty) return null;
+        return _kindAll[kind] = paths.first;
+      }
+      final cache = _kindPaths[kind] ??= {};
+      final cached = cache[albumId];
+      if (cached != null) return cached;
+      final paths = await PhotoManager.getAssetPathList(
+        type: _requestType(kind),
+        filterOption: _filterFor(kind),
+      );
+      cache
+        ..clear()
+        ..addEntries(paths.map((path) => MapEntry(path.id, path)));
+      return cache[albumId];
+    }
+
     if (albumId == null) {
       final cachedAll = _allPath;
       if (cachedAll != null) return cachedAll;
@@ -419,6 +500,8 @@ class GalleryAssetDatasource {
   }
 
   PhotoEntity _toEntity(AssetEntity asset) => PhotoEntity(
+        isVideo: asset.type == AssetType.video,
+        duration: asset.type == AssetType.video ? asset.videoDuration : Duration.zero,
         id: asset.id,
         fileName: asset.title ?? '',
         relativePath: asset.relativePath,

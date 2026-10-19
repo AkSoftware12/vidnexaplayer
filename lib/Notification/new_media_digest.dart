@@ -141,6 +141,10 @@ class NewMediaDigest {
   /// waiting for the next slot — WorkManager refuses to run a periodic job
   /// early, even when forced through `adb`. Forgets the last notification
   /// shown so it can appear again. A no-op in release builds.
+  ///
+  /// Runs 30 s later rather than at once: enough time to close the app
+  /// completely, so the job is what starts the process — the way the real
+  /// reminder arrives, and the case a notification tap has to survive.
   static Future<void> debugRunNow() async {
     if (!kDebugMode) return;
     final prefs = await SharedPreferences.getInstance();
@@ -148,6 +152,7 @@ class NewMediaDigest {
     await Workmanager().registerOneOffTask(
       '${_uniqueName}_debug',
       _uniqueName,
+      initialDelay: const Duration(seconds: 30),
       existingWorkPolicy: ExistingWorkPolicy.replace,
     );
   }
@@ -226,10 +231,14 @@ class NewMediaDigest {
     // Respect a user who turned notifications off for the app.
     if (await android?.areNotificationsEnabled() == false) return;
 
+    final title = t('new_media_title');
+    final body = '$counts — ${t('new_media_tap')}';
+    final preview = await _newestPreview(today, now);
+
     await plugin.show(
       id: 7001,
-      title: t('new_media_title'),
-      body: '$counts — ${t('new_media_tap')}',
+      title: title,
+      body: body,
       payload: payload,
       notificationDetails: NotificationDetails(
         android: AndroidNotificationDetails(
@@ -240,6 +249,16 @@ class NewMediaDigest {
           priority: Priority.defaultPriority,
           category: AndroidNotificationCategory.reminder,
           autoCancel: true,
+          largeIcon: preview == null ? null : ByteArrayAndroidBitmap(preview),
+          // Expanded, the newest photo or video fills the notification.
+          styleInformation: preview == null
+              ? null
+              : BigPictureStyleInformation(
+                  ByteArrayAndroidBitmap(preview),
+                  contentTitle: title,
+                  summaryText: body,
+                  hideExpandedLargeIcon: true,
+                ),
         ),
       ),
     );
@@ -259,6 +278,36 @@ class NewMediaDigest {
       if (status.isGranted || status.isLimited) return true;
     }
     return false;
+  }
+
+  /// JPEG thumbnail of the newest photo or video added today, or null — in
+  /// which case the notification is simply shown without a picture.
+  ///
+  /// A thumbnail, never the original: a notification bitmap travels through
+  /// a binder transaction, and a full-size photo there is dropped with
+  /// TransactionTooLargeException.
+  static Future<Uint8List?> _newestPreview(DateTime from, DateTime to) async {
+    try {
+      final newest = await PhotoManager.getAssetListPaged(
+        page: 0,
+        pageCount: 1,
+        type: RequestType.common,
+        filterOption: FilterOptionGroup(
+          createTimeCond: DateTimeCond(min: from, max: to),
+          orders: [
+            const OrderOption(type: OrderOptionType.createDate, asc: false),
+          ],
+        ),
+      );
+      if (newest.isEmpty) return null;
+      return await newest.first.thumbnailDataWithSize(
+        const ThumbnailSize(720, 720),
+        quality: 85,
+      );
+    } catch (e) {
+      debugPrint('NewMediaDigest preview failed: $e');
+      return null;
+    }
   }
 
   static Future<int> _countSince(

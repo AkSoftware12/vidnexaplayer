@@ -22,15 +22,20 @@ class _BannerSliderState extends State<BannerSlider> {
 
   int _currentIndex = 0;
 
+  /// Width : height of the slide. Make new banners at this ratio
+  /// (e.g. 2960 × 800) — `BoxFit.fill` below stretches anything else.
+  static const double _bannerAspect = 3.7;
+
   @override
   Widget build(BuildContext context) {
     return Column(
       children: [
         CarouselSlider(
           options: CarouselOptions(
-            // Width-based: a full-width image keeps its aspect ratio on every
-            // screen (`.sp` is a fixed size now and cropped it).
-            height: 80.w,
+            // Height from the slide's width, so the box keeps the same
+            // ratio on every screen. A slide is 99% of the screen less its
+            // 5px margins.
+            height: (MediaQuery.sizeOf(context).width * 0.99 - 10) / _bannerAspect,
             autoPlay: true,
             autoPlayInterval: const Duration(seconds: 3),
             autoPlayAnimationDuration: const Duration(milliseconds: 800),
@@ -57,7 +62,9 @@ class _BannerSliderState extends State<BannerSlider> {
                     borderRadius: BorderRadius.circular(8.0),
                     child: CachedNetworkImage(
                       imageUrl: imageUrl,
-                      fit: BoxFit.cover,
+                      // Fill: the whole banner always shows, stretched to the
+                      // box. Banners made at _bannerAspect show undistorted.
+                      fit: BoxFit.fill,
                       placeholder: (context, url) => const Center(child: CircularProgressIndicator()),
                       errorWidget: (context, url, error) => const Icon(Icons.error),
                     ),

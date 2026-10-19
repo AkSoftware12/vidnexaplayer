@@ -14,7 +14,10 @@ import '../../VideoPLayer/VideoList/video_list.dart';
 import 'package:videoplayer/ads/ads_manager.dart';
 import 'BannerSlider/banner_slider.dart';
 import 'BottomsheetHomeScreen/bottomsheet_menu_button.dart';
-import 'HorizontalGridList/horizontal_gridlist.dart';
+import 'all_folders_screen.dart';
+import 'hidden_folders.dart';
+import 'folder_style.dart';
+import 'home_sections.dart';
 
 class VideoProvider with ChangeNotifier {
   static const _key = 'recently_played_videos';
@@ -102,16 +105,37 @@ class _HomeScreenState extends State<DemoHomeScreen>
 
   late AnimationController _controller;
   late Animation<double> _fadeAnimation;
-  bool _isListView = true;
-  bool _isGridView = false;
-  bool _isCompactView = false;
-  final FeedAdController _feedAds = FeedAdController();
+
+  final GlobalKey<HomeStatusRowState> _statusRowKey = GlobalKey();
+
+  /// Keeps the two feed natives across reloads. Pull-to-refresh and coming
+  /// back from All Folders flip `_isLoading`, which unmounts both slots; each
+  /// remount used to throw its ad away and request a new one.
+  final FeedAdController _homeAds = FeedAdController();
+
+  /// Folders for the Folders list: everything except what the user hid.
+  List<AssetPathEntity> get _visibleAlbums =>
+      _albums.where((a) => !HiddenFolders.isHidden(a.id)).toList();
+
+  void _onHiddenChanged() {
+    if (mounted) setState(() {});
+  }
+
+  /// The device-wide video album (All Videos).
+  AssetPathEntity? get _allVideosAlbum {
+    for (final album in _albums) {
+      if (album.isAll) return album;
+    }
+    return _albums.isEmpty ? null : _albums.first;
+  }
 
   @override
   void initState() {
     super.initState();
 
     WidgetsBinding.instance.addObserver(this);
+    HiddenFolders.ids.addListener(_onHiddenChanged);
+    HiddenFolders.load();
 
     _controller = AnimationController(
       duration: const Duration(milliseconds: 800),
@@ -185,8 +209,9 @@ class _HomeScreenState extends State<DemoHomeScreen>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    HiddenFolders.ids.removeListener(_onHiddenChanged);
     _controller.dispose();
-    _feedAds.dispose();
+    _homeAds.dispose();
     super.dispose();
   }
 
@@ -275,6 +300,7 @@ class _HomeScreenState extends State<DemoHomeScreen>
             Provider.of<VideoProvider>(context, listen: false)
                 .loadRecentlyPlayed(),
             _requestPermissionAndLoadAlbums(),
+            _statusRowKey.currentState?.reload() ?? Future<void>.value(),
           ]);
         },
         child: SingleChildScrollView(
@@ -295,253 +321,51 @@ class _HomeScreenState extends State<DemoHomeScreen>
                     child: Column(
                         children: [
 
-                          RecentlyPlayedSection(
-                            onTap: (videos, index) {
-                              Navigator.push(
+                          HomeStatusRow(key: _statusRowKey),
+
+                          // Native ad, styled as one more card in the feed.
+                          HybridAdSlot(
+                            controller: _homeAds,
+                            slotKey: 'top',
+                            templateType: TemplateType.small,
+                            sequence: const [AdKind.native],
+                            padding: const EdgeInsets.fromLTRB(14, 16, 14, 0),
+                          ),
+
+                          const ContinueWatchingSection(),
+
+                          HomeMediaGrid(allVideos: _allVideosAlbum),
+
+                          const HomePremiumCard(),
+
+                          HomeFolderChips(
+                            albums: _visibleAlbums,
+                            onSeeAll: () async {
+                              await Navigator.push(
                                 context,
                                 MaterialPageRoute(
-                                  settings: const RouteSettings(name: 'VideoPlayerScreen'),
-                                  builder: (_) => FullScreenVideoPlayerFixed(
-                                    videos: videos,
-                                    initialIndex: index,
-                                  ),
+                                  settings: const RouteSettings(
+                                      name: 'AllFoldersScreen'),
+                                  builder: (_) => const AllFoldersScreen(),
                                 ),
                               );
+                              // A folder may have been deleted there.
+                              if (mounted) _requestPermissionAndLoadAlbums();
                             },
                           ),
 
-                          _albums.isNotEmpty
-                              ? HorizontalGridList(album: _albums[0], index: 0)
-                              : const SizedBox.shrink(),
+                          // Second native ad, between Folders and Smart tools.
+                          HybridAdSlot(
+                            controller: _homeAds,
+                            slotKey: 'tools',
+                            templateType: TemplateType.small,
+                            sequence: const [AdKind.native],
+                            padding: const EdgeInsets.fromLTRB(14, 16, 14, 0),
+                          ),
 
+                          const HomeToolsGrid(),
 
-
-                          Column(
-                            children: [
-                              Padding(
-                                padding: EdgeInsets.symmetric(
-                                  horizontal: 10.sp,
-                                  vertical: 8.sp,
-                                ),
-                                child: Row(
-                                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                  children: [
-                                    Row(
-                                      children: [
-                                        Container(
-                                          padding: EdgeInsets.all(6.sp),
-                                          decoration: BoxDecoration(
-                                            color: Colors.blue.withValues(alpha:0.1),
-                                            borderRadius: BorderRadius.circular(
-                                              10.sp,
-                                            ),
-                                          ),
-                                          child: Icon(
-                                            Icons.folder_open_rounded,
-                                            color: Colors.blueAccent,
-                                            size: 18.sp,
-                                          ),
-                                        ),
-                                        SizedBox(width: 8.sp),
-                                        Text(
-                                          HomeStrings.t(lang, 'home_folders'),
-                                          style: (TextStyle(
-                                              color: AppPalette.textH,
-                                              fontSize: 15.sp,
-                                              fontWeight: FontWeight.w600,
-                                            )).copyWith(fontFamily: 'Poppins'),
-                                        ),
-                                      ],
-                                    ),
-
-                                    Row(
-                                      children: [
-                                        Container(
-                                          height: 32.sp,
-                                          decoration: BoxDecoration(
-                                            color: Colors.blue.withValues(alpha:0.1),
-                                            borderRadius: BorderRadius.circular(30),
-                                          ),
-                                          child: Row(
-                                            children: [
-                                              // 🔸 List View Button
-                                              _buildToggleButton(
-                                                icon: Icons.list,
-                                                isActive: _isListView,
-                                                onTap: () {
-                                                  setState(() {
-                                                    _isListView = true;
-                                                    _isGridView = false;
-                                                    _isCompactView = false;
-                                                  });
-                                                },
-                                              ),
-                                              // 🔸 Grid View Button
-                                              _buildToggleButton(
-                                                icon: Icons.grid_view_rounded,
-                                                isActive: _isGridView,
-                                                onTap: () {
-                                                  setState(() {
-                                                    _isListView = false;
-                                                    _isGridView = true;
-                                                    _isCompactView = false;
-                                                  });
-                                                },
-                                              ),
-                                              // 🔸 Compact View Button
-                                              _buildToggleButton(
-                                                icon: Icons.view_agenda_rounded,
-                                                isActive: _isCompactView,
-                                                onTap: () {
-                                                  setState(() {
-                                                    _isListView = false;
-                                                    _isGridView = false;
-                                                    _isCompactView = true;
-                                                  });
-                                                },
-                                              ),
-                                            ],
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              _isLoading
-                                  ? Center(
-                                child: Padding(
-                                  padding: EdgeInsets.all(20.sp),
-                                  child: const CircularProgressIndicator(
-                                    color: Colors.blue,
-                                  ),
-                                ),
-                              )
-                                  : _albums.isEmpty
-                                  ? Center(
-                                child: Padding(
-                                  padding: EdgeInsets.only(top: 50.sp),
-                                  child: Text(
-                                    HomeStrings.t(lang, 'home_no_albums_found'),
-                                    style: (TextStyle(
-                                        color: AppPalette.textS,
-                                        fontSize: 13.sp,
-                                        fontWeight: FontWeight.w500,
-                                      )).copyWith(fontFamily: 'Poppins'),
-                                  ),
-                                ),
-                              )
-                                  : FadeTransition(
-                                opacity: _fadeAnimation,
-                                child: AnimatedSwitcher(
-                                  // Was `milliseconds: 000` — a zero-length
-                                  // animation, i.e. no animation at all.
-                                  duration: const Duration(milliseconds: 300),
-                                  switchInCurve: Curves.easeIn,
-                                  switchOutCurve: Curves.easeIn,
-                                  child:
-                                  _isListView
-                                      ? ListView.builder(
-                                    key: const ValueKey('listView'),
-                                    physics: const NeverScrollableScrollPhysics(),
-                                    shrinkWrap: true,
-                                    padding: EdgeInsets.zero,
-                                    itemCount: FeedAds.itemCount(_albums.length),
-                                    itemBuilder: (context, i) {
-                                      if (FeedAds.isAd(i)) {
-                                        return HybridAdSlot(
-                                          controller: _feedAds,
-                                          slotKey: i,
-                                          templateType: TemplateType.small,
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: 12,
-                                            vertical: 12,
-                                          ),
-                                        );
-                                      }
-                                      final index = FeedAds.contentIndex(i);
-                                      return AlbumTile(
-                                        album: _albums[index],
-                                        index: index,
-                                      );
-                                    },
-                                  )
-
-
-
-                                  // ListView.builder(
-                                  //   key: ValueKey('listView'),
-                                  //   shrinkWrap: true,
-                                  //   physics: NeverScrollableScrollPhysics(),
-                                  //
-                                  //   // 👉 total count = albums + ads
-                                  //   itemCount: _albums.length + (_albums.length ~/ 6),
-                                  //
-                                  //   itemBuilder: (context, index) {
-                                  //     // 👉 Check: kya ye ad position hai?
-                                  //     if ((index + 1) % 7 == 0) {
-                                  //       return appOpenManager.bannerWidget(); // 👈 Banner widget
-                                  //     }
-                                  //
-                                  //     // 👉 actual album index calculate karo
-                                  //     final int albumIndex = index - (index ~/ 7);
-                                  //
-                                  //     return AlbumTile(
-                                  //       album: _albums[albumIndex],
-                                  //       index: albumIndex,
-                                  //     );
-                                  //   },
-                                  // )
-
-                                      : _isGridView
-                                      ? GridView.builder(
-                                    key: const ValueKey('gridView'),
-                                    padding: EdgeInsets.symmetric(
-                                      horizontal: 3.sp,
-                                      vertical: 0.sp,
-                                    ),
-                                    shrinkWrap: true,
-                                    physics:
-                                    const NeverScrollableScrollPhysics(),
-                                    itemCount: _albums.length,
-                                    gridDelegate:
-                                    SliverGridDelegateWithFixedCrossAxisCount(
-                                      crossAxisCount: 2,
-                                      mainAxisSpacing: 2.sp,
-                                      crossAxisSpacing: 2.sp,
-                                      childAspectRatio: 2.5,
-                                    ),
-                                    itemBuilder: (context, index) {
-                                      return AlbumGridTile(
-                                        album: _albums[index],
-                                        index: index,
-                                      );
-                                    },
-                                  )
-                                      : GridView.builder(
-                                    padding: EdgeInsets.all(8.w),
-                                    itemCount: _albums.length,
-                                    shrinkWrap: true,
-                                    physics:
-                                    const NeverScrollableScrollPhysics(),
-                                    gridDelegate:
-                                    SliverGridDelegateWithFixedCrossAxisCount(
-                                      crossAxisCount: 3,
-                                      crossAxisSpacing: 2.w,
-                                      mainAxisSpacing: 2.h,
-                                      childAspectRatio: 1,
-                                    ),
-                                    itemBuilder: (context, index) {
-                                      return AlbumGridTile3(
-                                        album: _albums[index],
-                                        index: index,
-                                      );
-                                    },
-                                  ),
-                                ),
-                              ),
-                            ],
-                          )
+                          const SizedBox(height: 16),
 
                         ],
                       ),
@@ -550,572 +374,6 @@ class _HomeScreenState extends State<DemoHomeScreen>
           ),
         ),
       ),
-    );
-  }
-
-  Widget _buildToggleButton({
-    required IconData icon,
-    required bool isActive,
-    required VoidCallback onTap,
-  }) {
-    return GestureDetector(
-      onTap: onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 200),
-        padding: EdgeInsets.symmetric(horizontal: 10.sp, vertical: 5.sp),
-        decoration: BoxDecoration(
-          color: isActive ? ColorSelect.maineColor2 : Colors.transparent,
-          borderRadius: BorderRadius.circular(20),
-        ),
-        child: Icon(
-          icon,
-          color: isActive ? Colors.white : AppPalette.textH,
-          size: 18.sp,
-        ),
-      ),
-    );
-  }
-}
-
-class AlbumTile extends StatelessWidget {
-  final AssetPathEntity album;
-  final int index;
-
-  const AlbumTile({super.key, required this.album, required this.index});
-
-  @override
-  Widget build(BuildContext context) {
-    final lang = context.watch<LocaleProvider>().locale.languageCode;
-    return FutureBuilder<int>(
-      future: album.assetCountAsync,
-      builder: (context, snapshot) {
-        final List<String> iconAssets = [
-          'assets/open-folder.png',
-          'assets/bluetooth.png',
-          'assets/open-folder.png',
-          'assets/camera2.png',
-          'assets/open-folder.png',
-          'assets/open-folder.png',
-          'assets/downloadlist.png',
-          'assets/open-folder.png',
-          'assets/open-folder.png',
-          'assets/open-folder.png',
-          'assets/open-folder.png',
-        ];
-        final List<Color> backgroundColors = [
-          Colors.blue,
-          Colors.green,
-          Colors.purple,
-          Colors.orange,
-          Colors.red,
-          Colors.teal,
-          Colors.cyan,
-          Colors.pink,
-          Colors.amber,
-          Colors.lime,
-        ];
-        String selectedIcon = iconAssets[index % iconAssets.length];
-        Color selectedColor = backgroundColors[index % backgroundColors.length];
-
-        return GestureDetector(
-          onTap: () {
-            InterstitialManager.instance.showIfEligible(
-              onDone: () {
-                Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                    settings: const RouteSettings(name: 'VideoFolderScreen'),
-                    builder:
-                        (context) => VideoFolderScreen(
-                      folderName: album.name,
-                      videos: album,
-                    ),
-                  ),
-                );
-              },
-            );
-
-          },
-          child: ScaleIn(
-            duration: const Duration(milliseconds: 500),
-            scale: snapshot.hasData ? 1.0 : 1,
-            child: Container(
-              margin: EdgeInsets.symmetric(vertical: 5.sp, horizontal: 5.sp),
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(10.sp),
-              ),
-              child: Padding(
-                padding: EdgeInsets.symmetric(horizontal: 0.w, vertical: 5.h),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.center,
-                  children: [
-                    SizedBox(width: 8.w),
-                    Container(
-                      height: 40.sp,
-                      width: 40.sp,
-                      decoration: BoxDecoration(
-                        color: selectedColor,
-                        borderRadius: BorderRadius.circular(15.0),
-                      ),
-                      child: Padding(
-                        padding: EdgeInsets.all(8.sp),
-                        child: Image.asset(selectedIcon),
-                      ),
-                    ),
-                    SizedBox(width: 16.w),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          album.name.isNotEmpty
-                              ? Text(
-                                album.name,
-                                style: (TextStyle(
-                                    color:
-                                        Theme.of(context).colorScheme.secondary,
-                                    fontSize: 13.sp,
-                                    fontWeight: FontWeight.w600,
-                                  )).copyWith(fontFamily: 'Poppins'),
-                              )
-                              : Text(
-                                HomeStrings.t(lang, 'home_sd_card'),
-                                style: (TextStyle(
-                                    color:
-                                        Theme.of(context).colorScheme.secondary,
-                                    fontSize: 13.sp,
-                                    fontWeight: FontWeight.w600,
-                                  )).copyWith(fontFamily: 'Poppins'),
-                              ),
-                          SizedBox(height: 4.h),
-                          Text(
-                            '${snapshot.data ?? 0} ${HomeStrings.t(lang, 'home_videos_suffix')}',
-                            style: (TextStyle(
-                                color: Theme.of(context).colorScheme.secondary,
-                                fontSize: 10.sp,
-                                fontWeight: FontWeight.w500,
-                              )).copyWith(fontFamily: 'Poppins'),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          // Text(
-                          //   'Size: $formattedSize',
-                          //   style: GoogleFonts.poppins(
-                          //     textStyle: TextStyle(
-                          //       color: Theme.of(context).colorScheme.secondary,
-                          //       fontSize: 10.sp,
-                          //       fontWeight: FontWeight.w500,
-                          //     ),
-                          //   ),
-                          //   maxLines: 1,
-                          //   overflow: TextOverflow.ellipsis,
-                          // ),
-                        ],
-                      ),
-                    ),
-                    GestureDetector(
-                      onTap: () {
-                        FolderBottomSheet.show(
-                          context,
-                          folderName: album.name,
-                          videos: album,
-                          formattedSize: '2.5 GB',
-                          location: '/storage/emulated/0/Movies',
-                          date: 'Oct 31, 2025',
-                        );
-
-                        // showEnhancedDogBehaviorSheet(
-                        //   context,
-                        //   folderName,
-                        //   videos,
-                        //   formattedSize,
-                        //   folderPath,
-                        //   lastModified,
-                        // );
-                      },
-                      child: SizedBox(
-                        height: 40.sp,
-                        width: 50.sp,
-                        child: Icon(
-                          Icons.more_vert,
-                          size: 20.sp,
-                          color: Theme.of(context).colorScheme.secondary,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        );
-      },
-    );
-  }
-}
-
-class AlbumGridTile extends StatelessWidget {
-  final AssetPathEntity album;
-  final int index;
-
-  const AlbumGridTile({super.key, required this.album, required this.index});
-
-  @override
-  Widget build(BuildContext context) {
-    final lang = context.watch<LocaleProvider>().locale.languageCode;
-    return FutureBuilder<int>(
-      future: album.assetCountAsync,
-      builder: (context, snapshot) {
-        final List<String> iconAssets = [
-          'assets/open-folder.png',
-          'assets/bluetooth.png',
-          'assets/open-folder.png',
-          'assets/camera2.png',
-          'assets/open-folder.png',
-          'assets/open-folder.png',
-          'assets/downloadlist.png',
-          'assets/open-folder.png',
-          'assets/open-folder.png',
-          'assets/open-folder.png',
-          'assets/open-folder.png',
-        ];
-        final List<Color> backgroundColors = [
-          Colors.blue,
-          Colors.green,
-          Colors.purple,
-          Colors.orange,
-          Colors.red,
-          Colors.teal,
-          Colors.cyan,
-          Colors.pink,
-          Colors.amber,
-          Colors.lime,
-        ];
-        String selectedIcon = iconAssets[index % iconAssets.length];
-        Color selectedColor = backgroundColors[index % backgroundColors.length];
-
-        return GestureDetector(
-          onTap: () {
-            Navigator.push(
-              context,
-              MaterialPageRoute(
-                settings: const RouteSettings(name: 'VideoFolderScreen'),
-                builder:
-                    (context) => VideoFolderScreen(
-                      folderName: album.name,
-                      videos: album,
-                    ),
-              ),
-            );
-          },
-          child: ScaleIn(
-            duration: const Duration(milliseconds: 500),
-            scale: snapshot.hasData ? 1.0 : 1,
-            child: Container(
-              margin: EdgeInsets.all(4.sp),
-              decoration: BoxDecoration(
-                color: AppPalette.card,
-                borderRadius: BorderRadius.circular(10.sp),
-                boxShadow: [
-                  BoxShadow(
-                    color: selectedColor.withValues(alpha:0.3),
-                    blurRadius: 10,
-                    spreadRadius: 2,
-                    offset: const Offset(2, 3),
-                  ),
-                ],
-              ),
-              child: Padding(
-                padding: EdgeInsets.all(3.sp),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.start,
-                  crossAxisAlignment: CrossAxisAlignment.center,
-                  children: [
-                    // Folder icon
-                    Container(
-                      height: 35.sp,
-                      width: 35.sp,
-                      decoration: BoxDecoration(
-                        color: selectedColor,
-                        shape: BoxShape.circle,
-                        border: Border.all(color: Colors.white30, width: 1),
-                      ),
-                      child: Padding(
-                        padding: EdgeInsets.all(8.sp),
-                        child: Image.asset(selectedIcon),
-                      ),
-                    ),
-
-                    Expanded(
-                      child: Padding(
-                        padding: EdgeInsets.symmetric(horizontal: 6.sp),
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            album.name.isNotEmpty
-                                ? Text(
-                                  album.name,
-                                  style: (TextStyle(
-                                      color:
-                                          Theme.of(
-                                            context,
-                                          ).colorScheme.secondary,
-                                      fontSize: 13.sp,
-                                      fontWeight: FontWeight.w600,
-                                    )).copyWith(fontFamily: 'Poppins'),
-                                  maxLines: 1,
-                                )
-                                : Text(
-                                  HomeStrings.t(lang, 'home_sd_card'),
-                                  style: (TextStyle(
-                                      color:
-                                          Theme.of(
-                                            context,
-                                          ).colorScheme.secondary,
-                                      fontSize: 13.sp,
-                                      fontWeight: FontWeight.w600,
-                                    )).copyWith(fontFamily: 'Poppins'),
-                                ),
-                            SizedBox(height: 4.h),
-                            Text(
-                              '${snapshot.data ?? 0} ${HomeStrings.t(lang, 'home_videos_suffix')}',
-                              style: (TextStyle(
-                                  color:
-                                      Theme.of(context).colorScheme.secondary,
-                                  fontSize: 10.sp,
-                                  fontWeight: FontWeight.w500,
-                                )).copyWith(fontFamily: 'Poppins'),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                    GestureDetector(
-                      onTap: () {
-                        FolderBottomSheet.show(
-                          context,
-                          folderName: album.name,
-                          videos: album,
-                          formattedSize: '2.5 GB',
-                          location: '/storage/emulated/0/Movies',
-                          date: 'Oct 31, 2025',
-                        );
-
-                        // showEnhancedDogBehaviorSheet(
-                        //   context,
-                        //   folderName,
-                        //   videos,
-                        //   formattedSize,
-                        //   folderPath,
-                        //   lastModified,
-                        // );
-                      },
-
-                      child: SizedBox(
-                        height: 40.sp,
-                        width: 20.sp,
-                        child: Icon(
-                          Icons.more_vert,
-                          size: 20.sp,
-                          color: Theme.of(context).colorScheme.secondary,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        );
-      },
-    );
-  }
-}
-
-class AlbumGridTile3 extends StatelessWidget {
-  final AssetPathEntity album;
-  final int index;
-
-  const AlbumGridTile3({super.key, required this.album, required this.index});
-
-  @override
-  Widget build(BuildContext context) {
-    final lang = context.watch<LocaleProvider>().locale.languageCode;
-    return FutureBuilder<int>(
-      future: album.assetCountAsync,
-      builder: (context, snapshot) {
-        final count = snapshot.data ?? 0;
-        final List<String> iconAssets = [
-          'assets/open-folder.png',
-          'assets/bluetooth.png',
-          'assets/open-folder.png',
-          'assets/camera2.png',
-          'assets/open-folder.png',
-          'assets/open-folder.png',
-          'assets/downloadlist.png',
-          'assets/open-folder.png',
-          'assets/open-folder.png',
-          'assets/open-folder.png',
-          'assets/open-folder.png',
-        ];
-        final List<Color> backgroundColors = [
-          Colors.blue,
-          Colors.green,
-          Colors.purple,
-          Colors.orange,
-          Colors.red,
-          Colors.teal,
-          Colors.cyan,
-          Colors.pink,
-          Colors.amber,
-          Colors.lime,
-        ];
-        String selectedIcon = iconAssets[index % iconAssets.length];
-        Color selectedColor = backgroundColors[index % backgroundColors.length];
-
-        return GestureDetector(
-          onTap: () {
-            Navigator.push(
-              context,
-              MaterialPageRoute(
-                settings: const RouteSettings(name: 'VideoFolderScreen'),
-                builder:
-                    (context) => VideoFolderScreen(
-                      folderName: album.name,
-                      videos: album,
-                    ),
-              ),
-            );
-          },
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 300),
-            curve: Curves.easeOut,
-            margin: EdgeInsets.all(2.sp),
-            decoration: BoxDecoration(
-              color: AppPalette.card,
-              borderRadius: BorderRadius.circular(10.sp),
-              boxShadow: [
-                BoxShadow(
-                  color: selectedColor.withValues(alpha:0.3),
-                  blurRadius: 10,
-                  spreadRadius: 2,
-                  offset: const Offset(2, 3),
-                ),
-              ],
-            ),
-            child: Stack(
-              children: [
-                // Folder Icon
-                Align(
-                  alignment: Alignment.topCenter,
-                  child: Column(
-                    children: [
-                      SizedBox(height: 10.sp),
-                      Container(
-                        height: 50.sp,
-                        width: 50.sp,
-                        decoration: BoxDecoration(
-                          color: selectedColor,
-                          shape: BoxShape.circle,
-                          border: Border.all(color: Colors.white30, width: 1),
-                        ),
-                        child: Padding(
-                          padding: EdgeInsets.all(8.sp),
-                          child: Image.asset(selectedIcon),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-
-                // Glass info overlay
-                Align(
-                  alignment: Alignment.bottomCenter,
-                  child: Container(
-                    width: double.infinity,
-                    padding: EdgeInsets.symmetric(
-                      horizontal: 12.w,
-                      vertical: 2.h,
-                    ),
-                    decoration: BoxDecoration(
-                      // color: Colors.white.withValues(alpha:0.25),
-                      borderRadius: BorderRadius.only(
-                        bottomLeft: Radius.circular(15.r),
-                        bottomRight: Radius.circular(15.r),
-                      ),
-                    ),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                album.name.isNotEmpty
-                                    ? album.name
-                                    : HomeStrings.t(lang, 'home_untitled_album'),
-                                style: (TextStyle(
-                                    color: AppPalette.textH,
-                                    fontSize: 12.sp,
-                                    fontWeight: FontWeight.bold,
-                                  )).copyWith(fontFamily: 'Poppins'),
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                              SizedBox(height: 0.h),
-                              Text(
-                                '$count ${HomeStrings.t(lang, 'home_videos_suffix_lower')}',
-                                style: (TextStyle(
-                                    color: AppPalette.textS,
-                                    fontSize: 10.sp,
-                                    fontWeight: FontWeight.w500,
-                                  )).copyWith(fontFamily: 'Poppins'),
-                              ),
-                            ],
-                          ),
-                        ),
-                        GestureDetector(
-                          onTap: () {
-                            FolderBottomSheet.show(
-                              context,
-                              folderName: album.name,
-                              videos: album,
-                              formattedSize: '2.5 GB',
-                              location: '/storage/emulated/0/Movies',
-                              date: 'Oct 31, 2025',
-                            );
-
-                            // showEnhancedDogBehaviorSheet(
-                            //   context,
-                            //   folderName,
-                            //   videos,
-                            //   formattedSize,
-                            //   folderPath,
-                            //   lastModified,
-                            // );
-                          },
-
-                          child: SizedBox(
-                            height: 40.sp,
-                            width: 10.sp,
-                            child: Icon(
-                              Icons.more_vert,
-                              size: 20.sp,
-                              color: Theme.of(context).colorScheme.secondary,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        );
-      },
     );
   }
 }

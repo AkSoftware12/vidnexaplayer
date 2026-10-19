@@ -149,6 +149,27 @@ class PlaybackPositionStore {
     await _flush(data);
   }
 
+  /// Forgets the positions of [ids] in one write, and returns the removed
+  /// entries so the caller can put them back with [restore] (an Undo).
+  static Future<Map<String, dynamic>> clearMany(Iterable<String> ids) async {
+    final data = await _read();
+    final removed = <String, dynamic>{};
+    for (final id in ids) {
+      final entry = data.remove(id);
+      if (entry != null) removed[id] = entry;
+    }
+    if (removed.isNotEmpty) await _flush(data);
+    return removed;
+  }
+
+  /// Puts back entries returned by [clearMany].
+  static Future<void> restore(Map<String, dynamic> entries) async {
+    if (entries.isEmpty) return;
+    final data = await _read();
+    data.addAll(entries);
+    await _flush(data);
+  }
+
   static Future<void> clearAll() async {
     _cache = <String, dynamic>{};
     revision.value++;

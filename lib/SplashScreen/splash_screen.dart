@@ -1,14 +1,14 @@
 import 'dart:async';
+import 'dart:math' as math;
 
-import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/foundation.dart' show defaultTargetPlatform, TargetPlatform;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:videoplayer/Utils/color.dart';
-import 'package:videoplayer/Utils/string.dart';
 import '../HexColorCode/HexColor.dart';
 import '../Home/HomeBottomnavigation/home_bottomNavigation.dart';
 import '../LocalMusic/AUDIOCONTROLLER/global_audio_controller.dart';
@@ -29,11 +29,49 @@ class SplashScreen extends StatefulWidget {
   State<SplashScreen> createState() => _SplashScreenState();
 }
 
-class _SplashScreenState extends State<SplashScreen> {
+class _SplashScreenState extends State<SplashScreen>
+    with TickerProviderStateMixin {
+  /// One-shot entrance: glow, then the name, tagline and loader. Started a
+  /// beat after the first frame — MainActivity keeps the system splash over
+  /// this screen until then (plus ~250ms), so starting at once would play it
+  /// unseen behind the splash.
+  late final AnimationController _intro = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1400),
+  );
+
+  /// Loops for as long as the splash is up: pulse ring, glow drift, loader.
+  late final AnimationController _loop = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 2200),
+  )..repeat();
+
+  String _version = '';
+
   @override
   void initState() {
     super.initState();
     unawaited(_startAdsThenContinue());
+    unawaited(_loadVersion());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      Future<void>.delayed(const Duration(milliseconds: 350), () {
+        if (mounted) _intro.forward();
+      });
+    });
+  }
+
+  Future<void> _loadVersion() async {
+    try {
+      final info = await PackageInfo.fromPlatform();
+      if (mounted) setState(() => _version = 'v${info.version}');
+    } catch (_) {}
+  }
+
+  @override
+  void dispose() {
+    _intro.dispose();
+    _loop.dispose();
+    super.dispose();
   }
 
   /// Consent + SDK + preload, then the App Open ad (or straight on after
@@ -42,12 +80,22 @@ class _SplashScreenState extends State<SplashScreen> {
   Future<void> _startAdsThenContinue() async {
     // Cached entitlement, loaded in main() before runApp.
     configureAds(isPremium: BillingService.instance.isPremium);
+    // Opened from a file manager or WhatsApp to play one file: straight to
+    // the video, no App Open. The first ad can come when they back out.
+    // Settled before init so that App Open isn't even loaded for that case.
+    await VideoIntentService.launchUriSettled();
+    if (!mounted) return;
     try {
-      await AdsManager.init();
+      await AdsManager.init(deferAppOpen: VideoIntentService.hasPendingVideo);
     } catch (e) {
       Ads.log('Splash', 'init failed: $e');
     }
     if (!mounted) return;
+    if (VideoIntentService.hasPendingVideo) {
+      AppOpenManager.instance.markSplashDone();
+      checkLoginStatus();
+      return;
+    }
     AppOpenManager.instance.show(
       fromSplash: true,
       onDone: () {
@@ -119,6 +167,7 @@ class _SplashScreenState extends State<SplashScreen> {
           initialIndex: 0,
           // media_kit opens content:// and file:// uris directly.
           initialUrl: pending.uri,
+          openedFromOtherApp: true,
         ),
       ),
     );
@@ -127,53 +176,260 @@ class _SplashScreenState extends State<SplashScreen> {
 
   @override
   Widget build(BuildContext context) {
+    // The Android 12+ system splash in front of this draws the same logo box
+    // at the same spot on the same #081740 (res/drawable/splash_icon.xml),
+    // so this screen starts as exactly that picture and builds up from it.
+    final lang = context.watch<LocaleProvider>().locale.languageCode;
+    final size = MediaQuery.sizeOf(context);
+
+    // Entrance phases, each a slice of _intro.
+    final glowIn = CurvedAnimation(
+        parent: _intro, curve: const Interval(0.0, 0.5, curve: Curves.easeOut));
+    final textIn = CurvedAnimation(
+        parent: _intro, curve: const Interval(0.35, 0.75, curve: Curves.easeOutCubic));
+    final footIn = CurvedAnimation(
+        parent: _intro, curve: const Interval(0.6, 1.0, curve: Curves.easeOut));
+
     return Scaffold(
       backgroundColor: ColorSelect.maineColor2,
-      body: Center(
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            // Logo image
-            Container(
-              height: 130.sp,
-              width: 130.sp,
-              decoration: const BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.all(Radius.circular(20))
-              ),
-              child: Padding(
-                padding:  EdgeInsets.all(20.sp),
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(20.sp),
-
-                  child: Image.asset(
-                    'assets/appblue.png',
-                    width: 100.sp,
-                    height: 100.sp,
+      body: AnimatedBuilder(
+        animation: Listenable.merge([_intro, _loop]),
+        builder: (context, _) {
+          final t = _loop.value;
+          final drift = math.sin(t * 2 * math.pi);
+          return Stack(
+            fit: StackFit.expand,
+            children: [
+              // Soft light behind the logo, fading up from the flat
+              // system-splash colour.
+              Opacity(
+                opacity: glowIn.value,
+                child: const DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: RadialGradient(
+                      center: Alignment(0, -0.1),
+                      radius: 1.0,
+                      colors: [Color(0xFF1C2F78), _bg],
+                    ),
                   ),
                 ),
               ),
-            ),
-            SizedBox(height: 10.sp), // Spacing between logo and app name
-            // App name
-            Text(
-            AppConstants.appName, // Replace with your app name
-              style: TextStyle(fontFamily: 'Poppins', fontSize: 12.sp,
-                fontWeight: FontWeight.bold,
-                color: Colors.white, // White text for contrast
+              // Two colour blobs drifting slowly.
+              _blob(
+                alignment: Alignment(0.9 + drift * 0.05, -0.75 + drift * 0.04),
+                color: _purple,
+                size: 320,
+                opacity: 0.35 * glowIn.value,
               ),
-            ),
+              _blob(
+                alignment: Alignment(-0.9 - drift * 0.05, 0.8 - drift * 0.04),
+                color: _blue,
+                size: 300,
+                opacity: 0.28 * glowIn.value,
+              ),
 
-            SizedBox(height: 20.sp), // Spacing before loader
-            const CupertinoActivityIndicator(
-              radius: 10,
-              color: Colors.white,
+              // Logo dead centre and fully visible from the first frame —
+              // exactly where and how the system splash drew it — with the
+              // pulse ring and glow growing in around it.
+              Center(
+                child: SizedBox(
+                  width: 200,
+                  height: 200,
+                  child: Stack(
+                    alignment: Alignment.center,
+                    children: [
+                      Opacity(
+                        opacity: (1 - t) * 0.45 * glowIn.value,
+                        child: Container(
+                          width: _logoBox + 70 * t,
+                          height: _logoBox + 70 * t,
+                          decoration: BoxDecoration(
+                            borderRadius:
+                                BorderRadius.circular(_logoRadius + 20 * t),
+                            border: Border.all(color: _purpleLight, width: 2),
+                          ),
+                        ),
+                      ),
+                      Container(
+                        width: _logoBox,
+                        height: _logoBox,
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(_logoRadius),
+                          boxShadow: [
+                            BoxShadow(
+                              color: _purple.withValues(
+                                  alpha: (0.55 + 0.15 * drift) * glowIn.value),
+                              blurRadius: 40,
+                              spreadRadius: 2,
+                            ),
+                          ],
+                        ),
+                        child: Image.asset(
+                          'assets/appblue.png',
+                          width: _logoSize,
+                          height: _logoSize,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+
+              // Name, tagline: fade and rise in below the logo, which they
+              // never push off centre.
+              Positioned(
+                top: size.height / 2 + 100 + 18,
+                left: 16,
+                right: 16,
+                child: Opacity(
+                      opacity: textIn.value,
+                      child: Transform.translate(
+                        offset: Offset(0, 16 * (1 - textIn.value)),
+                        child: Column(
+                          children: [
+                            const Text(
+                              'Vidnexa',
+                              style: TextStyle(
+                                fontFamily: 'Poppins',
+                                fontSize: 34,
+                                fontWeight: FontWeight.w700,
+                                color: Colors.white,
+                                height: 1.1,
+                                letterSpacing: 0.5,
+                              ),
+                            ),
+                            Text(
+                              'PLAYER',
+                              style: TextStyle(
+                                fontFamily: 'Poppins',
+                                fontSize: 13,
+                                fontWeight: FontWeight.w500,
+                                color: Colors.white.withValues(alpha: 0.75),
+                                letterSpacing: 8,
+                              ),
+                            ),
+                            const SizedBox(height: 14),
+                            Text(
+                              ProfileStrings.t(lang, 'splash_tagline'),
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                fontFamily: 'Poppins',
+                                fontSize: 12.5,
+                                color: Colors.white.withValues(alpha: 0.6),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+
+              // Loader and version at the bottom.
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 0,
+                child: SafeArea(
+                  top: false,
+                  child: Opacity(
+                    opacity: footIn.value,
+                    child: Padding(
+                      padding: const EdgeInsets.only(bottom: 36),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          _loader(t),
+                          const SizedBox(height: 14),
+                          Text(
+                            _version,
+                            style: TextStyle(
+                              fontFamily: 'Poppins',
+                              fontSize: 11,
+                              color: Colors.white.withValues(alpha: 0.4),
+                              letterSpacing: 1,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  /// A soft, blurred colour spot for the background.
+  Widget _blob({
+    required Alignment alignment,
+    required Color color,
+    required double size,
+    required double opacity,
+  }) {
+    return Align(
+      alignment: alignment,
+      child: IgnorePointer(
+        child: Container(
+          width: size,
+          height: size,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            gradient: RadialGradient(
+              colors: [
+                color.withValues(alpha: opacity),
+                color.withValues(alpha: 0),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Thin track with a gradient segment sweeping across it.
+  Widget _loader(double t) {
+    const width = 140.0;
+    const segment = 56.0;
+    final x = (width + segment) * t - segment;
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(4),
+      child: Container(
+        width: width,
+        height: 4,
+        color: Colors.white.withValues(alpha: 0.12),
+        child: Stack(
+          children: [
+            Positioned(
+              left: x,
+              top: 0,
+              bottom: 0,
+              width: segment,
+              child: const DecoratedBox(
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.all(Radius.circular(4)),
+                  gradient: LinearGradient(colors: [_blue, _purpleLight]),
+                ),
+              ),
             ),
           ],
         ),
       ),
     );
   }
+
+  /// Must match res/drawable/splash_icon.xml (see its note on scaling).
+  static const double _logoBox = 120;
+  static const double _logoSize = 84;
+  static const double _logoRadius = 30;
+  static const Color _bg = Color(0xFF081740);
+  static const Color _purple = Color(0xFF4E14D1);
+  static const Color _purpleLight = Color(0xFF8B5CF6);
+  static const Color _blue = Color(0xFF3B82F6);
 }
 
 

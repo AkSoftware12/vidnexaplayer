@@ -62,7 +62,8 @@ class HybridAdSlot extends StatefulWidget {
   State<HybridAdSlot> createState() => _HybridAdSlotState();
 }
 
-class _HybridAdSlotState extends State<HybridAdSlot> {
+class _HybridAdSlotState extends State<HybridAdSlot>
+    with AutomaticKeepAliveClientMixin {
   _SlotContent _content = _SlotContent();
   bool _done = false;
   Timer? _timeout;
@@ -71,9 +72,53 @@ class _HybridAdSlotState extends State<HybridAdSlot> {
   List<AdKind> get _seq => widget.sequence ?? Ads.config.nativeSequence;
   bool get _usesCache => widget.controller != null && widget.slotKey != null;
 
+  /// A slot in a `ListView(children: ...)` (Me, Device space, Gallery albums,
+  /// ...) was disposed once scrolled out of view, taking its ad with it, and
+  /// scrolling back requested a new one. Kept alive instead. Feed slots don't
+  /// need it: their [FeedAdController] already holds the ad, and keeping
+  /// every feed slot alive would grow without bound in a long list.
+  @override
+  bool get wantKeepAlive => !_usesCache;
+
+  /// How long a slot keeps waiting for an ad after premium lapses. Longer than
+  /// the normal wait: when the user was premium at launch the ad SDK only
+  /// starts now (consent, init, first load), which takes more than a few
+  /// seconds.
+  static const _afterPremiumWait = Duration(seconds: 60);
+
+  void _stopListening() {
+    _timeout?.cancel();
+    for (final n in _listening) {
+      n.removeListener(_onPoolChanged);
+    }
+    _listening.clear();
+  }
+
+  /// Premium on: drop the ad this slot holds and render nothing.
+  /// Premium off (a lapsed subscription): an empty slot asks the pools again,
+  /// so a slot that stays mounted — the home shell's bottom banner — gets its
+  /// ad back without the app being restarted.
+  void _onPremiumChanged() {
+    if (!mounted) return;
+    if (!Ads.config.adsAllowed) {
+      _stopListening();
+      _done = true;
+      _content.dispose();
+      _content.house = null;
+      setState(() {});
+      return;
+    }
+    if (_content.isReal) return;
+    _stopListening();
+    _done = false;
+    _startLoading(wait: _afterPremiumWait);
+    setState(() {});
+  }
+
   @override
   void initState() {
     super.initState();
+    Ads.premiumChanged.addListener(_onPremiumChanged);
     if (!Ads.config.adsAllowed) {
       _done = true;
       return;
@@ -91,7 +136,12 @@ class _HybridAdSlotState extends State<HybridAdSlot> {
         cache[widget.slotKey!] = _content;
       }
     }
+    _startLoading();
+  }
 
+  /// Takes a ready ad, or shows the house placeholder and listens to the pools
+  /// until one arrives or [wait] runs out.
+  void _startLoading({Duration? wait}) {
     if (_tryTake()) {
       _done = true;
       return;
@@ -106,7 +156,7 @@ class _HybridAdSlotState extends State<HybridAdSlot> {
         _listening.add(n);
       }
     }
-    _timeout = Timer(Duration(milliseconds: Ads.config.nativeWaitMs), () {
+    _timeout = Timer(wait ?? Duration(milliseconds: Ads.config.nativeWaitMs), () {
       _tryTake();
       _finish();
     });
@@ -175,6 +225,7 @@ class _HybridAdSlotState extends State<HybridAdSlot> {
 
   @override
   void dispose() {
+    Ads.premiumChanged.removeListener(_onPremiumChanged);
     _timeout?.cancel();
     for (final n in _listening) {
       n.removeListener(_onPoolChanged);
@@ -187,6 +238,8 @@ class _HybridAdSlotState extends State<HybridAdSlot> {
 
   @override
   Widget build(BuildContext context) {
+    super.build(context);
+    if (!Ads.config.adsAllowed) return const SizedBox.shrink();
     final c = _content;
     Widget? child;
 
@@ -228,23 +281,30 @@ class _HybridAdSlotState extends State<HybridAdSlot> {
 
 /// Screen ke neeche fixed banner. Banner na mile to native(small), phir house ad.
 class BottomBannerBar extends StatelessWidget {
-  const BottomBannerBar({super.key, this.padding = EdgeInsets.zero});
+  const BottomBannerBar({
+    super.key,
+    this.padding = EdgeInsets.zero,
+    this.safeArea = true,
+  });
 
   /// Applied only when an ad renders. Use it to keep the ad off tappable
   /// controls right next to it (e.g. a bottom tab bar), against mis-clicks.
   final EdgeInsets padding;
 
+  /// Clear the system navigation bar. Only right when the banner is the
+  /// last thing on screen: above a tab bar (which clears it itself) it just
+  /// adds an empty strip under the ad.
+  final bool safeArea;
+
   @override
   Widget build(BuildContext context) {
     if (!Ads.config.adsAllowed || !Ads.config.bannerEnabled) return const SizedBox.shrink();
-    return SafeArea(
-      top: false,
-      child: HybridAdSlot(
-        sequence: Ads.config.bannerSequence,
-        templateType: TemplateType.small,
-        padding: padding,
-      ),
+    final slot = HybridAdSlot(
+      sequence: Ads.config.bannerSequence,
+      templateType: TemplateType.small,
+      padding: padding,
     );
+    return safeArea ? SafeArea(top: false, child: slot) : slot;
   }
 }
 

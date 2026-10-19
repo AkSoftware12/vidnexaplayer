@@ -28,6 +28,14 @@ abstract class _AdPool<T extends Ad> {
   int _failStreak = 0;
   Timer? _retryTimer;
 
+  /// Fail ke baad is waqt tak koi request nahi. Pehle `take()` aur
+  /// foreground refresh is backoff ko bypass karke turant nayi request bhejte
+  /// the: no-fill par har screen/scroll ek aur fail hone wali request thi.
+  DateTime? _blockedUntil;
+
+  /// 3 retries ke baad itni der pool chup rahega (khud retry nahi karega).
+  static const Duration _giveUpPause = Duration(minutes: 5);
+
   /// Widgets isko sunte hain: ready ads ki ginti.
   final ValueNotifier<int> available = ValueNotifier<int>(0);
 
@@ -41,8 +49,11 @@ abstract class _AdPool<T extends Ad> {
   void fill() {
     if (!enabled || !Ads.config.adsAllowed || !Ads.sdkReady) return;
     _dropExpired();
+    final blocked = _blockedUntil;
+    if (blocked != null && DateTime.now().isBefore(blocked)) return;
     while (_ready.length + _loading < target) {
       _loading++;
+      Ads.log(tag, 'Request');
       var settled = false;
       loadOne((ad) {
         // Banners auto-refresh and call onAdLoaded again for the same ad;
@@ -51,6 +62,7 @@ abstract class _AdPool<T extends Ad> {
         settled = true;
         _loading--;
         _failStreak = 0;
+        _blockedUntil = null;
         _ready.add(_Pooled<T>(ad));
         available.value = _ready.length;
         Ads.log(tag, 'Ready: ${_ready.length}');
@@ -89,20 +101,35 @@ abstract class _AdPool<T extends Ad> {
   }
 
   void _scheduleRetry() {
-    if (_failStreak > 3 || (_retryTimer?.isActive ?? false)) return;
+    if (_failStreak > 3) {
+      // Give up for a while. The next request comes on demand (a slot or a
+      // foreground) once the pause is over, and fails cheaply into a fresh
+      // 10s/20s/40s cycle only if inventory is still missing.
+      _retryTimer?.cancel();
+      _failStreak = 0;
+      _blockedUntil = DateTime.now().add(_giveUpPause);
+      Ads.log(tag, 'Load failed 4x, pausing ${_giveUpPause.inMinutes} min');
+      return;
+    }
     final delay = Duration(seconds: 10 * (1 << (_failStreak - 1))); // 10s, 20s, 40s
+    _blockedUntil = DateTime.now().add(delay);
+    if (_retryTimer?.isActive ?? false) return;
     Ads.log(tag, 'Load fail #$_failStreak, retry in ${delay.inSeconds}s');
-    _retryTimer = Timer(delay, fill);
+    _retryTimer = Timer(delay, () {
+      _blockedUntil = null;
+      fill();
+    });
   }
 
-  /// Foreground / net wapas aane par: retry counter reset karke phir bharo.
-  void refresh() {
-    _failStreak = 0;
-    fill();
-  }
+  /// Foreground / net wapas aane par: expired ads hatao aur khali jagah bharo.
+  /// Backoff chalu ho to kuch nahi (pehle yahan counter reset hota tha, to har
+  /// foreground par no-fill wali request phir chali jaati thi).
+  void refresh() => fill();
 
   void disposeAll() {
     _retryTimer?.cancel();
+    _blockedUntil = null;
+    _failStreak = 0;
     for (final p in _ready) {
       p.ad.dispose();
     }

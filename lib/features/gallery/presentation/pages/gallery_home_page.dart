@@ -12,17 +12,16 @@ import '../../../../Utils/color.dart';
 import 'package:videoplayer/ads/ads_manager.dart';
 import '../../data/repositories/gallery_repository_impl.dart';
 import '../../domain/entities/gallery_permission.dart';
-import '../../domain/entities/photo_album.dart';
 import '../../domain/repositories/gallery_repository.dart';
 import '../controllers/gallery_controller.dart';
 import '../services/photo_signature_service.dart';
-import '../widgets/album_card.dart';
+import 'albums_tab.dart';
 import '../widgets/gallery_dialog.dart';
 import '../widgets/gallery_permission_view.dart';
 import '../widgets/gallery_segmented_tabs.dart';
+import '../widgets/gallery_skeleton.dart';
 import '../widgets/photo_grid.dart';
 import '../widgets/tools_tab.dart';
-import 'album_photos_page.dart';
 import 'smart_search_page.dart';
 
 /// Entry point of the gallery module.
@@ -44,18 +43,54 @@ class GalleryHomePage extends StatefulWidget {
 }
 
 class _GalleryHomePageState extends State<GalleryHomePage> {
-  /// Built once, not in `build` — a rebuild that replaced the repository would
-  /// throw away every cached thumbnail with it.
-  late final GalleryRepository _repository = GalleryRepositoryImpl();
+  /// One repository for the app's lifetime. The bottom bar rebuilds this page
+  /// on every visit to the tab, and a fresh repository each time threw away
+  /// the whole thumbnail cache, so every visit re-decoded every tile.
+  static final GalleryRepository _sharedRepository = GalleryRepositoryImpl();
+
+  /// The tab's controller, likewise kept across visits: coming back to the
+  /// tab shows the grid that was already loaded (it still reloads itself when
+  /// the library changes) instead of starting over from an empty page.
+  static GalleryController? _tabController;
+
+  /// A pushed (non-tab) gallery gets its own controller, since it can sit on
+  /// top of the tab and should not share its selection.
+  GalleryController? _ownController;
+
+  GalleryController get _controller {
+    if (widget.embedded) {
+      return _tabController ??=
+          GalleryController(repository: _sharedRepository)..init();
+    }
+    return _ownController ??=
+        GalleryController(repository: _sharedRepository)..init();
+  }
+
+  @override
+  void deactivate() {
+    // A selection left open while switching tabs would greet the user later
+    // with a selection bar they no longer remember starting.
+    // After the frame: notifying listeners while the tree is being torn down
+    // throws.
+    final controller = widget.embedded ? _tabController : null;
+    if (controller != null && controller.selectionMode) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => controller.clearSelection());
+    }
+    super.deactivate();
+  }
+
+  @override
+  void dispose() {
+    _ownController?.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
     return MultiProvider(
       providers: [
-        Provider<GalleryRepository>.value(value: _repository),
-        ChangeNotifierProvider<GalleryController>(
-          create: (_) => GalleryController(repository: _repository)..init(),
-        ),
+        Provider<GalleryRepository>.value(value: _sharedRepository),
+        ChangeNotifierProvider<GalleryController>.value(value: _controller),
       ],
       child: _GalleryHomeView(embedded: widget.embedded),
     );
@@ -84,15 +119,19 @@ class _GalleryHomeViewState extends State<_GalleryHomeView> {
       child: Scaffold(
         backgroundColor: AppPalette.surface,
         appBar: controller.selectionMode
-            ? _SelectionAppBar(lang: lang)
+            ? GallerySelectionAppBar(lang: lang)
             : _GalleryAppBar(lang: lang, showBack: !widget.embedded),
-        body: !controller.ready
-            ? Center(
-                child: CircularProgressIndicator(color: ColorSelect.maineColor),
-              )
+        // Skeleton while the first page reads, then the content fades in —
+        // no spinner.
+        body: AnimatedSwitcher(
+          duration: const Duration(milliseconds: 280),
+          switchInCurve: Curves.easeOut,
+          child: !controller.ready
+            ? const GallerySkeleton(key: ValueKey('skeleton'))
             : !controller.permission.canRead
                 ? const GalleryPermissionView()
                 : Column(
+                  key: const ValueKey('content'),
                     children: [
                       if (controller.permission == GalleryPermission.limited)
                         const LimitedAccessBanner(),
@@ -105,8 +144,8 @@ class _GalleryHomeViewState extends State<_GalleryHomeView> {
                           ],
                           child: TabBarView(
                             children: [
-                              PhotoGrid(),
-                              _AlbumsTab(),
+                              PhotoGrid(showFilters: true),
+                              AlbumsTab(),
                               ToolsTab(),
                             ],
                           ),
@@ -114,6 +153,7 @@ class _GalleryHomeViewState extends State<_GalleryHomeView> {
                       ),
                     ],
                   ),
+        ),
         bottomNavigationBar: widget.embedded ? null : const BottomBannerBar(),
       ),
     );
@@ -292,8 +332,8 @@ class _GalleryMenuButton extends StatelessWidget {
 /// Replaces the app bar while photos are selected. Selection lives in the
 /// controller, so this same bar serves the grid, the album page, and — in
 /// later phases — the collage picker and the junk cleaner's review screen.
-class _SelectionAppBar extends StatelessWidget implements PreferredSizeWidget {
-  const _SelectionAppBar({required this.lang});
+class GallerySelectionAppBar extends StatelessWidget implements PreferredSizeWidget {
+  const GallerySelectionAppBar({required this.lang});
 
   final String lang;
 
@@ -325,6 +365,11 @@ class _SelectionAppBar extends StatelessWidget implements PreferredSizeWidget {
           tooltip: DeviceStrings.t(lang, 'gallery_select_all'),
           icon: const Icon(Icons.select_all, color: Colors.white),
           onPressed: controller.selectAll,
+        ),
+        IconButton(
+          tooltip: DeviceStrings.t(lang, 'gallery_favourite'),
+          icon: const Icon(Icons.favorite_border_rounded, color: Colors.white),
+          onPressed: controller.favouriteSelected,
         ),
         IconButton(
           tooltip: DeviceStrings.t(lang, 'gallery_share'),
@@ -399,92 +444,3 @@ Future<void> confirmDeleteSelection(BuildContext context, String lang) async {
   );
 }
 
-class _AlbumsTab extends StatefulWidget {
-  const _AlbumsTab();
-
-  @override
-  State<_AlbumsTab> createState() => _AlbumsTabState();
-}
-
-class _AlbumsTabState extends State<_AlbumsTab> {
-
-  /// Albums shown before the in-feed ad — one full row at two columns.
-  ///
-  /// Album cards are large, deliberate targets that nobody taps in a hurry,
-  /// so a band between rows is safe here in a way it would not be in a
-  /// selection grid. It still goes below the first row rather than above it.
-  static const int _albumsBeforeAd = 2;
-
-  @override
-  Widget build(BuildContext context) {
-    final controller = context.watch<GalleryController>();
-    final lang = context.watch<LocaleProvider>().locale.languageCode;
-    final albums = controller.albums;
-
-    if (albums.isEmpty) {
-      return Center(
-        child: Text(
-          DeviceStrings.t(lang, 'gallery_no_albums'),
-          style: TextStyle(fontFamily: 'Poppins', fontSize: 12.sp,
-            color: Colors.grey.shade500,
-          ),
-        ),
-      );
-    }
-
-    final leading = albums.take(_albumsBeforeAd).toList();
-    final trailing = albums.skip(_albumsBeforeAd).toList();
-
-    return CustomScrollView(
-      slivers: [
-        _albumGrid(leading),
-        // Only worth a slot when there is content on both sides of it — an ad
-        // stranded under two albums with nothing below reads as the end of
-        // the screen.
-        if (trailing.isNotEmpty)
-          SliverToBoxAdapter(
-            child: Padding(
-              padding: EdgeInsets.fromLTRB(10.sp, 4.sp, 10.sp, 14.sp),
-              child: const HybridAdSlot(templateType: TemplateType.small, padding: EdgeInsets.zero),
-            ),
-          ),
-        _albumGrid(trailing),
-        SliverToBoxAdapter(child: SizedBox(height: 20.sp)),
-      ],
-    );
-  }
-
-  Widget _albumGrid(List<PhotoAlbum> albums) {
-    return SliverPadding(
-      padding: EdgeInsets.symmetric(horizontal: 10.sp, vertical: 10.sp),
-      sliver: SliverGrid.builder(
-        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-          crossAxisCount: 2,
-          crossAxisSpacing: 10.sp,
-          mainAxisSpacing: 12.sp,
-          childAspectRatio: 0.82,
-        ),
-        itemCount: albums.length,
-        itemBuilder: (context, index) {
-          final album = albums[index];
-          return AlbumCard(
-            album: album,
-            onTap: () => Navigator.push(
-              context,
-              MaterialPageRoute(
-                settings: const RouteSettings(name: 'GalleryAlbumPhotosScreen'),
-                builder: (_) => AlbumPhotosPage(
-                  album: album,
-                  // Handed over explicitly — the pushed route sits under the
-                  // Navigator, not under this subtree's providers, and reusing
-                  // the instance keeps the thumbnail cache shared.
-                  repository: context.read<GalleryRepository>(),
-                ),
-              ),
-            ),
-          );
-        },
-      ),
-    );
-  }
-}
