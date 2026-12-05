@@ -86,7 +86,6 @@ class _KidsHomePageState extends State<KidsHomePage> {
   @override
   Widget build(BuildContext context) {
     final lang = context.watch<LocaleProvider>().locale.languageCode;
-    String t(String k) => KidsStrings.t(lang, k);
 
     return PopScope(
       canPop: false,
@@ -96,62 +95,34 @@ class _KidsHomePageState extends State<KidsHomePage> {
       },
       child: Theme(
         data: ThemeData(
-          colorScheme: ColorScheme.fromSeed(seedColor: kKidsPurple),
-          scaffoldBackgroundColor: kKidsCream,
+          colorScheme: ColorScheme.fromSeed(seedColor: kKidsBlue),
+          scaffoldBackgroundColor: kKidsBg,
           fontFamily: 'Poppins',
         ),
         child: Scaffold(
-          body: SafeArea(
-            child: Column(
-              children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 12, 8, 4),
-                  child: Row(
-                    children: [
-                      const Icon(Icons.child_care_rounded, color: kKidsPurple, size: 30),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(t('kd_title'),
-                            style: const TextStyle(
-                                fontSize: 24, fontWeight: FontWeight.w800, color: kKidsPurple)),
-                      ),
-                      TextButton.icon(
-                        onPressed: () => exitKidsMode(context, lang),
-                        icon: const Icon(Icons.lock_rounded, size: 18),
-                        label: Text(t('kd_exit')),
-                      ),
-                    ],
-                  ),
-                ),
-                const _TimeLeftBar(),
-                if (_folders.length > 1)
-                  SizedBox(
-                    height: 54,
-                    child: ListView.separated(
-                      scrollDirection: Axis.horizontal,
-                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                      itemCount: _folders.length,
-                      separatorBuilder: (_, _) => const SizedBox(width: 8),
-                      itemBuilder: (_, i) => ChoiceChip(
-                        label: Text(_folders[i].name,
-                            style: TextStyle(
-                                fontSize: 15,
-                                fontWeight: FontWeight.w700,
-                                color: i == _tab ? Colors.white : kKidsPurple)),
-                        selected: i == _tab,
-                        selectedColor: kKidsPurple,
-                        backgroundColor: kKidsYellow.withValues(alpha: 0.35),
-                        showCheckmark: false,
-                        onSelected: (_) {
-                          setState(() => _tab = i);
-                          _loadFolder(i);
-                        },
-                      ),
+          body: Column(
+            children: [
+              _Header(lang: lang, onExit: () => exitKidsMode(context, lang)),
+              if (_folders.length > 1)
+                SizedBox(
+                  height: 62,
+                  child: ListView.separated(
+                    scrollDirection: Axis.horizontal,
+                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 6),
+                    itemCount: _folders.length,
+                    separatorBuilder: (_, _) => const SizedBox(width: 10),
+                    itemBuilder: (_, i) => _FolderPill(
+                      label: _folders[i].name,
+                      selected: i == _tab,
+                      onTap: () {
+                        setState(() => _tab = i);
+                        _loadFolder(i);
+                      },
                     ),
                   ),
-                Expanded(child: _grid(lang)),
-              ],
-            ),
+                ),
+              Expanded(child: _grid(lang)),
+            ],
           ),
         ),
       ),
@@ -159,19 +130,25 @@ class _KidsHomePageState extends State<KidsHomePage> {
   }
 
   Widget _grid(String lang) {
-    if (_folders.isEmpty) return const Center(child: CircularProgressIndicator(color: kKidsPurple));
+    if (_folders.isEmpty) return const Center(child: CircularProgressIndicator(color: kKidsBlue));
     final list = _videos[_folders[_tab].id];
-    if (list == null) return const Center(child: CircularProgressIndicator(color: kKidsPurple));
+    if (list == null) return const Center(child: CircularProgressIndicator(color: kKidsBlue));
     if (list.isEmpty) {
-      return Center(child: Text(KidsStrings.t(lang, 'kd_empty'), style: const TextStyle(fontSize: 18)));
+      return Center(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          const Icon(Icons.video_library_rounded, size: 64, color: kKidsSky),
+          const SizedBox(height: 8),
+          Text(KidsStrings.t(lang, 'kd_empty'), style: const TextStyle(fontSize: 18, color: kKidsBlueDark)),
+        ]),
+      );
     }
     return GridView.builder(
-      padding: const EdgeInsets.fromLTRB(14, 6, 14, 20),
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 24),
       gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
         crossAxisCount: 2,
-        mainAxisSpacing: 14,
-        crossAxisSpacing: 14,
-        childAspectRatio: 0.92,
+        mainAxisSpacing: 16,
+        crossAxisSpacing: 16,
+        childAspectRatio: 0.86,
       ),
       itemCount: list.length,
       itemBuilder: (_, i) => _KidsTile(asset: list[i], onTap: () => _play(list, i, lang)),
@@ -179,8 +156,88 @@ class _KidsHomePageState extends State<KidsHomePage> {
   }
 }
 
-class _TimeLeftBar extends StatelessWidget {
-  const _TimeLeftBar();
+/// Blue gradient header (the Home screen's colours) with the title, the
+/// parent's exit chip and today's time left.
+class _Header extends StatelessWidget {
+  const _Header({required this.lang, required this.onExit});
+
+  final String lang;
+  final VoidCallback onExit;
+
+  @override
+  Widget build(BuildContext context) {
+    String t(String k) => KidsStrings.t(lang, k);
+    return Container(
+      decoration: const BoxDecoration(
+        gradient: kKidsGradient,
+        borderRadius: BorderRadius.vertical(bottom: Radius.circular(32)),
+        boxShadow: [BoxShadow(color: Color(0x33025FED), blurRadius: 18, offset: Offset(0, 8))],
+      ),
+      child: Stack(
+        children: [
+          // Soft bubbles for a playful look (drawn, no images).
+          Positioned(right: -30, top: -20, child: _bubble(130, 0.10)),
+          Positioned(left: -40, bottom: -50, child: _bubble(140, 0.08)),
+          Positioned(right: 90, bottom: 18, child: _bubble(26, 0.18)),
+          SafeArea(
+            bottom: false,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(18, 10, 14, 18),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Container(
+                        width: 48,
+                        height: 48,
+                        decoration: const BoxDecoration(color: Colors.white, shape: BoxShape.circle),
+                        child: const Icon(Icons.child_care_rounded, color: kKidsBlue, size: 30),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Text(t('kd_title'),
+                            style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w800, color: Colors.white)),
+                      ),
+                      Material(
+                        color: Colors.white.withValues(alpha: 0.18),
+                        shape: const StadiumBorder(),
+                        child: InkWell(
+                          customBorder: const StadiumBorder(),
+                          onTap: onExit,
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                            child: Row(children: [
+                              const Icon(Icons.lock_rounded, size: 16, color: Colors.white),
+                              const SizedBox(width: 6),
+                              Text(t('kd_exit'),
+                                  style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700)),
+                            ]),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+                  const _TimeLeftCard(),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  static Widget _bubble(double size, double alpha) => Container(
+        width: size,
+        height: size,
+        decoration: BoxDecoration(shape: BoxShape.circle, color: Colors.white.withValues(alpha: alpha)),
+      );
+}
+
+class _TimeLeftCard extends StatelessWidget {
+  const _TimeLeftCard();
 
   @override
   Widget build(BuildContext context) {
@@ -191,33 +248,79 @@ class _TimeLeftBar extends StatelessWidget {
         final limit = KidsMode.instance.settings.value.limitMinutes;
         final u = KidsMode.instance.today;
         final left = u.remainingSeconds(limit);
-        return Padding(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 6),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+        return Container(
+          padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
+          decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(20)),
+          child: Row(
             children: [
-              Text(
-                left == null
-                    ? KidsStrings.t(lang, 'kd_unlimited')
-                    : KidsStrings.t(lang, 'kd_left').replaceAll('{t}', KidsStrings.left(lang, left)),
-                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: Colors.black87),
+              Container(
+                width: 44,
+                height: 44,
+                decoration: BoxDecoration(color: kKidsYellow.withValues(alpha: 0.25), shape: BoxShape.circle),
+                child: const Icon(Icons.timer_rounded, color: Color(0xFFF59E0B)),
               ),
-              if (left != null) ...[
-                const SizedBox(height: 6),
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(8),
-                  child: LinearProgressIndicator(
-                    value: 1 - u.fractionUsed(limit),
-                    minHeight: 10,
-                    color: kKidsYellow,
-                    backgroundColor: kKidsPurple.withValues(alpha: 0.12),
-                  ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      left == null
+                          ? KidsStrings.t(lang, 'kd_unlimited')
+                          : KidsStrings.t(lang, 'kd_left').replaceAll('{t}', KidsStrings.left(lang, left)),
+                      style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: kKidsBlueDark),
+                    ),
+                    if (left != null) ...[
+                      const SizedBox(height: 8),
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(8),
+                        child: LinearProgressIndicator(
+                          value: 1 - u.fractionUsed(limit),
+                          minHeight: 10,
+                          color: kKidsYellow,
+                          backgroundColor: kKidsBlue.withValues(alpha: 0.10),
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
-              ],
+              ),
             ],
           ),
         );
       },
+    );
+  }
+}
+
+class _FolderPill extends StatelessWidget {
+  const _FolderPill({required this.label, required this.selected, required this.onTap});
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 180),
+        padding: const EdgeInsets.symmetric(horizontal: 20),
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          gradient: selected ? kKidsGradient : null,
+          color: selected ? null : Colors.white,
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(color: selected ? Colors.transparent : kKidsSky.withValues(alpha: 0.5)),
+          boxShadow: selected
+              ? const [BoxShadow(color: Color(0x40025FED), blurRadius: 10, offset: Offset(0, 4))]
+              : const [],
+        ),
+        child: Text(label,
+            style: TextStyle(
+                fontSize: 15, fontWeight: FontWeight.w800, color: selected ? Colors.white : kKidsBlue)),
+      ),
     );
   }
 }
@@ -231,38 +334,80 @@ class _KidsTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final name = (asset.title ?? '').replaceFirst(RegExp(r'\.[^.]+$'), '');
-    return Material(
-      color: Colors.white,
-      elevation: 2,
-      borderRadius: BorderRadius.circular(22),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onTap,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Expanded(
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  FutureBuilder<Uint8List?>(
-                    future: asset.thumbnailDataWithSize(const ThumbnailSize(400, 300)),
-                    builder: (_, s) => s.data == null
-                        ? Container(color: kKidsYellow.withValues(alpha: 0.3))
-                        : Image.memory(s.data!, fit: BoxFit.cover, gaplessPlayback: true),
+    final d = asset.videoDuration;
+    final len = '${d.inMinutes}:${(d.inSeconds % 60).toString().padLeft(2, '0')}';
+    return Container(
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(24),
+        boxShadow: const [BoxShadow(color: Color(0x1A064DC8), blurRadius: 14, offset: Offset(0, 6))],
+      ),
+      child: Material(
+        color: Colors.transparent,
+        borderRadius: BorderRadius.circular(24),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.all(8),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Expanded(
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(18),
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        FutureBuilder<Uint8List?>(
+                          future: asset.thumbnailDataWithSize(const ThumbnailSize(400, 300)),
+                          builder: (_, s) => s.data == null
+                              ? Container(color: kKidsSky.withValues(alpha: 0.25))
+                              : Image.memory(s.data!, fit: BoxFit.cover, gaplessPlayback: true),
+                        ),
+                        Positioned(
+                          left: 8,
+                          bottom: 8,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                            decoration: BoxDecoration(
+                              color: Colors.black54,
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: Text(len,
+                                style: const TextStyle(
+                                    color: Colors.white, fontSize: 12, fontWeight: FontWeight.w700)),
+                          ),
+                        ),
+                        Positioned(
+                          right: 8,
+                          bottom: 8,
+                          child: Container(
+                            width: 40,
+                            height: 40,
+                            decoration: const BoxDecoration(
+                              gradient: kKidsGradient,
+                              shape: BoxShape.circle,
+                              boxShadow: [BoxShadow(color: Color(0x55025FED), blurRadius: 8, offset: Offset(0, 3))],
+                            ),
+                            child: const Icon(Icons.play_arrow_rounded, color: Colors.white, size: 28),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
-                  const Center(child: Icon(Icons.play_circle_fill_rounded, color: Colors.white, size: 52)),
-                ],
-              ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(4, 8, 4, 2),
+                  child: Text(name,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                          fontSize: 14.5, fontWeight: FontWeight.w700, color: kKidsBlueDark, height: 1.2)),
+                ),
+              ],
             ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
-              child: Text(name,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: Colors.black87)),
-            ),
-          ],
+          ),
         ),
       ),
     );

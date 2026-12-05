@@ -34,19 +34,24 @@ Future<void> playForKids(BuildContext context, List<AssetEntity> videos, int ind
 class KidsWatchClock {
   KidsWatchClock(this.player, {required this.onTimeUp}) {
     _tick = Timer.periodic(const Duration(seconds: 1), (_) => _onTick());
-    try {
-      _volSub = VolumeController.instance.addListener(_capVolume, fetchInitialVolume: true);
-    } catch (_) {}
+    // Bring the volume under the cap now; the player itself keeps it there
+    // (VolumeController allows only ONE listener, and the player owns it).
+    VolumeController.instance.getVolume().then(_capVolume).catchError((_) {});
   }
 
   final Player player;
   final VoidCallback onTimeUp;
   Timer? _tick;
-  StreamSubscription<double>? _volSub;
   int _unsaved = 0;
   bool _done = false;
 
   KidsSettings get _s => KidsMode.instance.settings.value;
+
+  /// The highest volume allowed (0..100), or null with no cap.
+  static double? get capPercent {
+    final s = KidsMode.instance.settings.value;
+    return s.volumeCapOn ? s.volumeCap * 100 : null;
+  }
 
   void _capVolume(double v) {
     final c = capVolume(v, capOn: _s.volumeCapOn, cap: _s.volumeCap);
@@ -83,7 +88,6 @@ class KidsWatchClock {
 
   void dispose() {
     _tick?.cancel();
-    _volSub?.cancel();
     _flush();
   }
 }
@@ -97,7 +101,7 @@ class KidsTimeUpPage extends StatelessWidget {
     final lang = context.watch<LocaleProvider>().locale.languageCode;
     String t(String k) => KidsStrings.t(lang, k);
     return Scaffold(
-      backgroundColor: kKidsCream,
+      backgroundColor: kKidsBg,
       body: SafeArea(
         child: Center(
           child: Padding(
@@ -105,12 +109,12 @@ class KidsTimeUpPage extends StatelessWidget {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                const Icon(Icons.nightlight_round, color: kKidsPurple, size: 96),
+                const Icon(Icons.nightlight_round, color: kKidsBlue, size: 96),
                 const SizedBox(height: 18),
                 Text(t('kd_timeup_title'),
                     textAlign: TextAlign.center,
                     style: const TextStyle(
-                        fontFamily: 'Poppins', fontSize: 28, fontWeight: FontWeight.w800, color: kKidsPurple)),
+                        fontFamily: 'Poppins', fontSize: 28, fontWeight: FontWeight.w800, color: kKidsBlue)),
                 const SizedBox(height: 8),
                 Text(t('kd_timeup_sub'),
                     style: const TextStyle(fontFamily: 'Poppins', fontSize: 20, color: Colors.black87)),
@@ -130,7 +134,7 @@ class KidsTimeUpPage extends StatelessWidget {
                 ),
                 TextButton(
                   onPressed: () => Navigator.maybePop(context),
-                  child: const Icon(Icons.arrow_back_rounded, color: kKidsPurple),
+                  child: const Icon(Icons.arrow_back_rounded, color: kKidsBlue),
                 ),
               ],
             ),

@@ -5,9 +5,17 @@ import 'kids_clock.dart';
 import 'kids_mode.dart';
 import 'kids_strings.dart';
 
-const kKidsPurple = Color(0xFF6D28D9);
+/// Kids Mode colours: the Home screen's blues with a sunny yellow accent.
+const kKidsBlue = Color(0xFF025FED);
+const kKidsBlueDark = Color(0xFF064DC8);
+const kKidsSky = Color(0xFF539DFD);
+const kKidsBg = Color(0xFFEEF5FF);
+const kKidsGradient = LinearGradient(
+  colors: [kKidsBlueDark, kKidsBlue, Color(0xFF1274FD)],
+  begin: Alignment.topLeft,
+  end: Alignment.bottomRight,
+);
 const kKidsYellow = Color(0xFFFBBF24);
-const kKidsCream = Color(0xFFFFF8E7);
 
 /// Asks a parent for the exit PIN (or fingerprint, when allowed).
 /// True when it was right.
@@ -105,7 +113,7 @@ class _PinDialogState extends State<_PinDialog> {
     Widget key(String label, VoidCallback onTap) => Padding(
           padding: const EdgeInsets.all(6),
           child: Material(
-            color: kKidsPurple.withValues(alpha: 0.08),
+            color: kKidsBlue.withValues(alpha: 0.08),
             shape: const CircleBorder(),
             child: InkWell(
               customBorder: const CircleBorder(),
@@ -116,7 +124,7 @@ class _PinDialogState extends State<_PinDialog> {
                 child: Center(
                   child: Text(label,
                       style: const TextStyle(
-                          fontFamily: 'Poppins', fontSize: 24, fontWeight: FontWeight.w700, color: kKidsPurple)),
+                          fontFamily: 'Poppins', fontSize: 24, fontWeight: FontWeight.w700, color: kKidsBlue)),
                 ),
               ),
             ),
@@ -128,7 +136,7 @@ class _PinDialogState extends State<_PinDialog> {
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
       title: Column(
         children: [
-          const Icon(Icons.lock_rounded, color: kKidsPurple),
+          const Icon(Icons.lock_rounded, color: kKidsBlue),
           const SizedBox(height: 6),
           Text(title,
               textAlign: TextAlign.center,
@@ -150,7 +158,7 @@ class _PinDialogState extends State<_PinDialog> {
                   height: 16,
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
-                    color: i < _pin.length ? kKidsPurple : Colors.black12,
+                    color: i < _pin.length ? kKidsBlue : Colors.black12,
                   ),
                 ),
             ],

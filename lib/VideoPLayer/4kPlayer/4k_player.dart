@@ -614,6 +614,12 @@ class _FullScreenVideoPlayerSystemVolumeState
         ) {
       if (!mounted) return;
       _sleep?.activity(); // a volume key press: someone is awake
+      // Kids Mode: volume keys can't go past the parent's cap.
+      final cap = widget.kidsMode ? KidsWatchClock.capPercent : null;
+      if (cap != null && volume * 100 > cap + 0.5) {
+        VolumeController.instance.setVolume(cap / 100);
+        volume = cap / 100;
+      }
       setState(() {
         _systemVolume = volume * 100;
       });
@@ -2223,7 +2229,10 @@ class _FullScreenVideoPlayerSystemVolumeState
         //    moves the software boost. No remapping, so the meter just keeps
         //    filling from where it was — it only changes colour at the gate.
         //    Without boost support the gesture simply stops at 100, as before.
-        final ceiling = _boostReady ? _maxBoost : 100.0;
+        // Kids Mode: no boost, and never past the parent's cap.
+        final ceiling = widget.kidsMode
+            ? (KidsWatchClock.capPercent ?? 100.0)
+            : (_boostReady ? _maxBoost : 100.0);
         final c = (_panStartVolume + dragDelta * _volSpeed).clamp(0.0, ceiling);
 
         final double sys = c <= 100 ? c : 100;
