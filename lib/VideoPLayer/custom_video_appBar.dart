@@ -61,16 +61,26 @@ class CustomVideoAppBar extends StatelessWidget {
           ),
           child: SizedBox(
             height: barH,
-            child: Row(
+            child: LayoutBuilder(builder: (context, box) {
+            final backSize = isLandscape ? 34.0 : 40.0;
+            // The title takes about half the bar; the rest up to the
+            // buttons stays empty on purpose (reserved for later).
+            final titleMaxW =
+                (box.maxWidth * 0.5 - backSize - 10.w).clamp(0.0, double.infinity);
+            return Row(
               children: [
                 _glassIcon(
                   icon: Icons.arrow_back_rounded,
                   tooltip: t('appbar_tooltip_back'),
                   onTap: onBackPressed,
-                  size: isLandscape ? 34 : 40,
+                  size: backSize,
                 ),
                 SizedBox(width: 10.w),
                 Expanded(
+                  child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: ConstrainedBox(
+                  constraints: BoxConstraints(maxWidth: titleMaxW),
                   child: Column(
                     mainAxisAlignment: MainAxisAlignment.center,
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -99,6 +109,8 @@ class CustomVideoAppBar extends StatelessWidget {
                       ),
                     ],
                   ),
+                  ),
+                  ),
                 ),
                 if (onCast != null) ...[
                   SizedBox(width: 10.w),
@@ -124,7 +136,8 @@ class CustomVideoAppBar extends StatelessWidget {
                   size: isLandscape ? 34 : 40,
                 ),
               ],
-            ),
+            );
+            }),
           ),
         ),
       ),

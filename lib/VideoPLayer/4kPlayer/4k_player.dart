@@ -28,6 +28,7 @@ import '../../features/equalizer/audio_effects_service.dart';
 import '../../features/playback/playback_coordinator.dart';
 import '../../features/equalizer/domain/eq_models.dart';
 import '../../features/equalizer/presentation/equalizer_sheet.dart';
+import '../clean_title.dart';
 import '../custom_video_appBar.dart';
 import '../Resume/playback_position_store.dart';
 import '../safe_player_dispose.dart';
@@ -3667,7 +3668,9 @@ class _FullScreenVideoPlayerSystemVolumeState
                         child:
                         _hasLocalList
                             ? CustomVideoAppBar(
-                          title: appBarTitle,
+                          // Only the top bar shows the cleaned name; cast,
+                          // lists and the notification keep the file name.
+                          title: cleanTitle(appBarTitle),
                           onBackPressed: () {
                             if (isLandscape) {
                               SystemChrome.setPreferredOrientations(
