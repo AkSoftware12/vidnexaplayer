@@ -50,6 +50,7 @@ import '../../features/recap/recap_log.dart';
 import '../../features/recap/recap_stats.dart';
 import '../../features/sleep/sleep_watch.dart';
 import '../../features/sleep/sleep_ui.dart';
+import '../../features/intro/intro_ui.dart';
 import '../../features/tools/tool_launch.dart';
 import '../../features/tools/tool_strings.dart';
 
@@ -2879,6 +2880,9 @@ class _FullScreenVideoPlayerSystemVolumeState
                       const SizedBox(height: 10),
                       // Sleep Detect.
                       SleepSettingsTile(lang: _lang),
+                      const SizedBox(height: 10),
+                      // Skip Intro.
+                      IntroAutoSkipTile(lang: _lang),
                     ],
                   ),
                 ),
@@ -3411,7 +3415,7 @@ class _FullScreenVideoPlayerSystemVolumeState
     return SleepLayer(
       watch: _sleep,
       lang: _lang,
-      child: PopScope(
+      child: Stack(fit: StackFit.expand, children: [PopScope(
       // A video opened with "Open with" holds the system back once, so
       // returning into the app can carry the same exit interstitial as the
       // top bar's back button.
@@ -3909,7 +3913,15 @@ class _FullScreenVideoPlayerSystemVolumeState
                             ),
                             const SizedBox(width: 1),
                             Expanded(
-                              child: Slider(
+                              child: Stack(children: [
+                              // Intro part of the seek bar, light yellow.
+                              Positioned.fill(
+                                child: IntroSeekBand(
+                                  assetId: widget.seriesMode && _hasLocalList ? _resumeKey : null,
+                                  total: _totalDuration,
+                                ),
+                              ),
+                              Slider(
                                 value:
                                 posMs.clamp(0, safeMax).toDouble(),
                                 min: 0.0,
@@ -3944,6 +3956,7 @@ class _FullScreenVideoPlayerSystemVolumeState
                                   });
                                 },
                               ),
+                              ]),
                             ),
                             const SizedBox(width: 1),
                             Text(
@@ -4035,7 +4048,15 @@ class _FullScreenVideoPlayerSystemVolumeState
           ),
         ),
       ),
-    ));
+    ),
+      // Skip Intro (Series Mode episodes only).
+      SkipIntroLayer(
+        player: _player,
+        assetId: widget.seriesMode && _hasLocalList ? _resumeKey : null,
+        controlsVisible: _controlsVisible,
+        lang: _lang,
+      ),
+      ]));
   }
 
   // helpers

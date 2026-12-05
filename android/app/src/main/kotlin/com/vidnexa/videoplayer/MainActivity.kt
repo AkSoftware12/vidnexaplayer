@@ -76,6 +76,7 @@ class MainActivity : AudioServiceFragmentActivity() {
     private var mediaTools: MediaToolsPlugin? = null
     private var kidsLock: KidsLockPlugin? = null
     private var audioRoute: AudioRoutePlugin? = null
+    private var intro: IntroPlugin? = null
 
     /// Moves the floating video into Android's PiP window when the app is
     /// left. See [PipController].
@@ -279,6 +280,8 @@ class MainActivity : AudioServiceFragmentActivity() {
         kidsLock = KidsLockPlugin(this, flutterEngine.dartExecutor.binaryMessenger)
         // Which earphone is connected, for per-device Audio sync.
         audioRoute = AudioRoutePlugin(applicationContext, flutterEngine.dartExecutor.binaryMessenger)
+        // Skip Intro: audio fingerprints of Series Mode episodes.
+        intro = IntroPlugin(applicationContext, flutterEngine.dartExecutor.binaryMessenger)
 
         mediaTools = MediaToolsPlugin(
             applicationContext,
@@ -331,6 +334,8 @@ class MainActivity : AudioServiceFragmentActivity() {
         kidsLock = null
         audioRoute?.dispose()
         audioRoute = null
+        intro?.dispose()
+        intro = null
         pip?.dispose()
         pip = null
         channel?.setMethodCallHandler(null)
