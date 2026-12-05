@@ -14,6 +14,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../NotifyListeners/LanguageProvider/language_provider.dart';
 import '../../VideoPLayer/4kPlayer/Extras/media_tools.dart';
 import '../../ads/ads_manager.dart';
+import '../tv/tv_mode.dart';
 import 'recap_service.dart';
 import 'recap_stats.dart';
 import 'recap_strings.dart';
@@ -271,6 +272,8 @@ class _RecapPageState extends State<RecapPage> {
                               ),
                             ),
                           ),
+                          // No share sheet on Android TV.
+                          if (!TvMode.isTv) ...[
                           const SizedBox(width: 12),
                           Expanded(
                             child: FilledButton.icon(
@@ -285,6 +288,7 @@ class _RecapPageState extends State<RecapPage> {
                               ),
                             ),
                           ),
+                          ],
                         ],
                       ),
                     ],

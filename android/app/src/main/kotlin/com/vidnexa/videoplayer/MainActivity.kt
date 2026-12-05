@@ -77,6 +77,7 @@ class MainActivity : AudioServiceFragmentActivity() {
     private var kidsLock: KidsLockPlugin? = null
     private var audioRoute: AudioRoutePlugin? = null
     private var intro: IntroPlugin? = null
+    private var tv: TvPlugin? = null
 
     /// Moves the floating video into Android's PiP window when the app is
     /// left. See [PipController].
@@ -282,6 +283,8 @@ class MainActivity : AudioServiceFragmentActivity() {
         audioRoute = AudioRoutePlugin(applicationContext, flutterEngine.dartExecutor.binaryMessenger)
         // Skip Intro: audio fingerprints of Series Mode episodes.
         intro = IntroPlugin(applicationContext, flutterEngine.dartExecutor.binaryMessenger)
+        // Android TV: isTv, storage volumes / USB drives.
+        tv = TvPlugin(applicationContext, flutterEngine.dartExecutor.binaryMessenger)
 
         mediaTools = MediaToolsPlugin(
             applicationContext,
@@ -336,6 +339,8 @@ class MainActivity : AudioServiceFragmentActivity() {
         audioRoute = null
         intro?.dispose()
         intro = null
+        tv?.dispose()
+        tv = null
         pip?.dispose()
         pip = null
         channel?.setMethodCallHandler(null)

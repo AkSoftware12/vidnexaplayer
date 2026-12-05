@@ -1,6 +1,7 @@
 // Saari ad settings ek jagah. Values pehli (Kotlin) app ke ad_config.json jaisi hain.
 // Firebase Remote Config se JSON laakar AdConfig.fromJson() se badal sakte ho.
 
+import 'package:videoplayer/features/tv/tv_mode.dart';
 import 'package:flutter/foundation.dart';
 import 'package:google_mobile_ads/google_mobile_ads.dart';
 
@@ -102,7 +103,9 @@ class AdConfig {
   /// Kids Mode: no ad of any kind is requested or shown.
   bool kidsMode = false;
 
-  bool get adsAllowed => !isPremium && !kidsMode;
+  /// No ads on Android TV: the Mobile Ads SDK does not support TV and its ad
+  /// rules differ, so neither ads nor the consent form start there.
+  bool get adsAllowed => !isPremium && !kidsMode && !TvMode.isTv;
   String get nativeSmallUnitId =>
       nativeNoVideoUnitId.isNotEmpty ? nativeNoVideoUnitId : nativeUnitId;
 

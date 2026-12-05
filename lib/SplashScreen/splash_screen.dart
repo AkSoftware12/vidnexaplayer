@@ -22,6 +22,8 @@ import '../ads/ads_manager.dart';
 import '../video_intent_service.dart';
 import '../features/kids/kids_home_page.dart';
 import '../features/kids/kids_mode.dart';
+import '../features/tv/tv_home_page.dart';
+import '../features/tv/tv_mode.dart';
 
 
 class SplashScreen extends StatefulWidget {
@@ -82,6 +84,8 @@ class _SplashScreenState extends State<SplashScreen>
   Future<void> _startAdsThenContinue() async {
     // Cached entitlement, loaded in main() before runApp.
     configureAds(isPremium: BillingService.instance.isPremium);
+    // Android TV: known before ads are configured (no ads on TV).
+    await TvMode.init();
     // Kids Mode left on: its flag must be set before any ad is requested.
     await KidsMode.instance.load();
     // Opened from a file manager or WhatsApp to play one file: straight to
@@ -127,7 +131,9 @@ class _SplashScreenState extends State<SplashScreen>
     // video push.
     navigator.pushReplacement(
       MaterialPageRoute(
-        builder: (_) => KidsMode.instance.active.value
+        builder: (_) => TvMode.isTv
+            ? const TvHomePage()
+            : KidsMode.instance.active.value
             ? const KidsHomePage()
             : onboardingDone
             ? const HomeBottomNavigation()
@@ -135,7 +141,9 @@ class _SplashScreenState extends State<SplashScreen>
         // Naam wahi jo yahan se khul raha hai — splash apne aap ko report
         // nahi karta, woh MaterialApp ka `home:` route hai.
         settings: RouteSettings(
-          name: KidsMode.instance.active.value
+          name: TvMode.isTv
+              ? 'TvHomeScreen'
+              : KidsMode.instance.active.value
               ? 'KidsHomeScreen'
               : onboardingDone ? 'HomeScreen' : 'OnboardingScreen',
         ),

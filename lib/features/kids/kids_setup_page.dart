@@ -3,6 +3,7 @@ import 'package:photo_manager/photo_manager.dart';
 import 'package:provider/provider.dart';
 
 import '../../NotifyListeners/LanguageProvider/language_provider.dart';
+import '../tv/tv_mode.dart';
 import 'kids_clock.dart';
 import 'kids_home_page.dart';
 import 'kids_mode.dart';
@@ -183,6 +184,8 @@ class _KidsSetupPageState extends State<KidsSetupPage> {
               onChanged: (v) => setState(() => _s = _s.copyWith(volumeCap: v)),
               onChangeEnd: (_) => _save(),
             ),
+          // Screen pinning is a phone thing; not offered on Android TV.
+          if (!TvMode.isTv)
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
             value: _s.screenPinning,
