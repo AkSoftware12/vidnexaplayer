@@ -13,7 +13,7 @@ import '../../VideoPLayer/4kPlayer/4k_player.dart';
 import '../../VideoPLayer/4kPlayer/Extras/media_tools.dart';
 import '../../VideoPLayer/4kPlayer/Extras/vx_ui.dart';
 import '../../ads/ads_manager.dart';
-import '../cleanup/smart_cleanup_service.dart';
+import 'package:device_info_plus/device_info_plus.dart';
 import 'tool_math.dart';
 import 'tool_strings.dart';
 import 'tool_ui.dart';
@@ -82,7 +82,7 @@ class _VideoCompressorPageState extends State<VideoCompressorPage> with WidgetsB
         }
       });
     });
-    SmartCleanupService.instance.hasRecycleBin().then((b) {
+    _hasRecycleBin().then((b) {
       if (mounted) setState(() => _hasBin = b);
     });
     _cleanStale();
@@ -519,5 +519,15 @@ class _ResultCard extends StatelessWidget {
         ],
       ),
     );
+  }
+}
+
+/// Android 11+ has a system Recycle Bin (MediaStore trash).
+Future<bool> _hasRecycleBin() async {
+  if (!Platform.isAndroid) return false;
+  try {
+    return (await DeviceInfoPlugin().androidInfo).version.sdkInt >= 30;
+  } catch (_) {
+    return false;
   }
 }
