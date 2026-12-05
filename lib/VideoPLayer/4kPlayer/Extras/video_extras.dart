@@ -4,8 +4,14 @@ import 'dart:math' as math;
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart';
+import 'package:provider/provider.dart';
 
 import 'package:videoplayer/ads/ads_manager.dart';
+import 'package:videoplayer/app_globals.dart';
+import 'package:videoplayer/features/bt_delay/bt_delay.dart';
+import 'package:videoplayer/features/bt_delay/bt_delay_ui.dart';
+import 'package:videoplayer/NotifyListeners/LanguageProvider/language_provider.dart';
+import 'package:videoplayer/NotifyListeners/LanguageProvider/video_strings.dart';
 
 /// How the player moves on when a video ends.
 enum VideoPlayMode {
@@ -33,6 +39,7 @@ enum VideoPlayMode {
 class VideoExtras extends ChangeNotifier {
   VideoExtras(this.player) {
     _posSub = player.stream.position.listen(_onPosition);
+    _watchEarphones();
   }
 
   final Player player;
@@ -211,10 +218,55 @@ class VideoExtras extends ChangeNotifier {
 
   static const int maxDelayMs = 5000;
 
+  /// The user's own change: also remembered for the connected earphone.
   Future<void> setAudioDelay(int ms) async {
+    await _applyAudioDelay(ms);
+    final bt = BtDelayService.instance;
+    unawaited(bt.remember(bt.route.value, audioDelayMs));
+  }
+
+  Future<void> _applyAudioDelay(int ms) async {
     audioDelayMs = ms.clamp(-maxDelayMs, maxDelayMs);
     await _set('audio-delay', (audioDelayMs / 1000).toStringAsFixed(3));
     notifyListeners();
+  }
+
+  // ---------------- Earphone delay ----------------
+
+  /// Applies the remembered Audio sync of whatever is connected — now, and
+  /// whenever an earphone connects or goes away (then the speaker's value,
+  /// 0 unless set).
+  void _watchEarphones() {
+    final bt = BtDelayService.instance;
+    bt.route.addListener(_onRoute);
+    bt.load().then((_) => _onRoute());
+  }
+
+  void _onRoute() {
+    final bt = BtDelayService.instance;
+    if (!bt.enabled.value) return;
+    final route = bt.route.value;
+    final ms = delayFor(route, bt.devices.value);
+    if (ms == audioDelayMs) return;
+    unawaited(_applyAudioDelay(ms));
+    final known = bt.devices.value[route.key];
+    if (route.isSpeaker || known == null) return;
+    // "Audio sync −180 ms applied for Galaxy Buds2" · Change, for 3 s.
+    final ctx = globalContext;
+    final messenger = ctx == null ? null : ScaffoldMessenger.maybeOf(ctx);
+    if (ctx == null || messenger == null) return;
+    final lang = Provider.of<LocaleProvider>(ctx, listen: false).locale.languageCode;
+    messenger.showSnackBar(SnackBar(
+      duration: const Duration(seconds: 3),
+      content: Text(BtStrings.t(lang, 'bt_applied').replaceAll('{name}', known.name).replaceAll('{ms}', formatDelay(ms))),
+      action: SnackBarAction(
+        label: BtStrings.t(lang, 'bt_change'),
+        onPressed: () {
+          final c = globalContext;
+          if (c != null) showAudioSyncSheet(c, this, (k) => VideoStrings.t(lang, k));
+        },
+      ),
+    ));
   }
 
   Future<void> setSubDelay(int ms) async {
@@ -297,6 +349,7 @@ class VideoExtras extends ChangeNotifier {
 
   @override
   void dispose() {
+    BtDelayService.instance.route.removeListener(_onRoute);
     _posSub?.cancel();
     _sleepTimer?.cancel();
     _sleepTicker?.cancel();
@@ -626,11 +679,24 @@ Future<void> showAudioSyncSheet(BuildContext context, VideoExtras x, VideoT t) {
     title: t('x_audio_sync'),
     builder: (ctx) => ListenableBuilder(
       listenable: x,
-      builder: (ctx, _) => _delayEditor(
-        valueMs: x.audioDelayMs,
-        onChanged: x.setAudioDelay,
-        hint: t('x_sync_hint_audio'),
-        resetLabel: t('common_reset'),
+      builder: (ctx, _) => Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _delayEditor(
+            valueMs: x.audioDelayMs,
+            onChanged: x.setAudioDelay,
+            hint: t('x_sync_hint_audio'),
+            resetLabel: t('common_reset'),
+          ),
+          // Remembered earphones (per-device Audio sync).
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+            child: RememberedEarphones(
+              lang: Provider.of<LocaleProvider>(ctx, listen: false).locale.languageCode,
+              onResetCurrent: () => x._applyAudioDelay(0),
+            ),
+          ),
+        ],
       ),
     ),
   );
