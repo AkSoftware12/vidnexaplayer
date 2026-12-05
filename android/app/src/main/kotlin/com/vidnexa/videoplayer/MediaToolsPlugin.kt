@@ -98,6 +98,7 @@ class MediaToolsPlugin(
                         call.argument<String>("name")!!,
                     )
                 }
+                "setLiveWallpaper" -> result.success(setLiveWallpaper())
                 "openFolder" -> {
                     result.success(openFolder(call.argument<String>("dir")!!))
                 }
@@ -492,6 +493,29 @@ class MediaToolsPlugin(
                 android.content.Intent.FLAG_ACTIVITY_NEW_TASK or
                     android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
             )
+            try {
+                context.startActivity(i)
+                return true
+            } catch (_: Throwable) {
+            }
+        }
+        return false
+    }
+
+    /**
+     * Opens Android's preview of our VideoWallpaperService, where the user
+     * confirms (and, on phones that offer it, picks home / lock screen).
+     * Falls back to the general live wallpaper list. False when neither exists.
+     */
+    private fun setLiveWallpaper(): Boolean {
+        val component = android.content.ComponentName(context, VideoWallpaperService::class.java)
+        val intents = listOf(
+            android.content.Intent(android.app.WallpaperManager.ACTION_CHANGE_LIVE_WALLPAPER)
+                .putExtra(android.app.WallpaperManager.EXTRA_LIVE_WALLPAPER_COMPONENT, component),
+            android.content.Intent(android.app.WallpaperManager.ACTION_LIVE_WALLPAPER_CHOOSER),
+        )
+        for (i in intents) {
+            i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
             try {
                 context.startActivity(i)
                 return true

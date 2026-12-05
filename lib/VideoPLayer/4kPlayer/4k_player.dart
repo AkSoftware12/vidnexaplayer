@@ -51,6 +51,7 @@ import '../../features/recap/recap_stats.dart';
 import '../../features/sleep/sleep_watch.dart';
 import '../../features/sleep/sleep_ui.dart';
 import '../../features/intro/intro_ui.dart';
+import '../../features/wallpaper/wallpaper_page.dart';
 import '../../features/tools/tool_launch.dart';
 import '../../features/tools/tool_strings.dart';
 
@@ -2752,6 +2753,15 @@ class _FullScreenVideoPlayerSystemVolumeState
                         _vxTile(Icons.compress_rounded, ToolStrings.t(_lang, 'vc_menu'),
                             hasFile ? close(() => _openVideoTool(VideoTool.compressor, path)) : null,
                             isNew: ToolsNewBadge.show.value),
+                        _vxTile(Icons.wallpaper_rounded, WallStrings.t(_lang, 'lw_menu'),
+                            hasFile
+                                ? close(() async {
+                                    await _player.pause();
+                                    if (!mounted) return;
+                                    await openLiveWallpaper(context, path: path, from: _player.state.position);
+                                  })
+                                : null,
+                            isNew: WallpaperNewBadge.show),
                         _vxTile(Icons.info_outline_rounded, _t('x_media_info'),
                             hasFile
                                 ? close(() => showMediaInfoSheet(context,

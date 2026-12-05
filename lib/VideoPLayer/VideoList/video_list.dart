@@ -17,6 +17,7 @@ import '../4kPlayer/FlotingVideo/floting_video.dart';
 import '../Resume/watch_progress_bar.dart';
 import '../../features/tools/tool_launch.dart';
 import '../../features/tools/tool_strings.dart';
+import '../../features/wallpaper/wallpaper_page.dart';
 
 
 
@@ -1158,6 +1159,8 @@ void showVideoTileMenu(
           badge: isNew),
       item(Icons.compress_rounded, "compress", ToolStrings.t(lang, 'vc_menu'), const Color(0xFF8B5CF6),
           badge: isNew),
+      item(Icons.wallpaper_rounded, "wallpaper", WallStrings.t(lang, 'lw_menu'), const Color(0xFFF59E0B),
+          badge: WallpaperNewBadge.show),
     ],
   ).then((value) async {
     if (!context.mounted) return;
@@ -1187,6 +1190,9 @@ void showVideoTileMenu(
       await openVideoToolForAsset(context, VideoTool.statusSplitter, photo);
     } else if (value == "compress") {
       await openVideoToolForAsset(context, VideoTool.compressor, photo);
+    } else if (value == "wallpaper") {
+      final file = await photo.file;
+      if (file != null && context.mounted) await openLiveWallpaper(context, path: file.path);
     }
   });
 }

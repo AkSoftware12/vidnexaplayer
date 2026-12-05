@@ -7,6 +7,8 @@
          (see the SystemForegroundService entry below). -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SHORT_SERVICE"
         tools:node="remove" />
+    <!-- Live Wallpaper is optional: no device is filtered out on Play. -->
+    <uses-feature android:name="android.software.live_wallpaper" android:required="false" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.WAKE_LOCK"/>
@@ -236,5 +238,19 @@
             android:name="androidx.work.impl.foreground.SystemForegroundService"
             tools:remove="android:foregroundServiceType" />
 
+        <!-- Video Live Wallpaper. BIND_WALLPAPER only protects the service
+             (the system binds it); it is not a permission the user is asked for. -->
+        <service
+            android:name=".VideoWallpaperService"
+            android:label="@string/live_wallpaper_name"
+            android:exported="true"
+            android:permission="android.permission.BIND_WALLPAPER">
+            <intent-filter>
+                <action android:name="android.service.wallpaper.WallpaperService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.wallpaper"
+                android:resource="@xml/wallpaper" />
+        </service>
     </application>
 </manifest>
