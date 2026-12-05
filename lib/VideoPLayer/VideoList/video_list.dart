@@ -15,6 +15,8 @@ import 'package:videoplayer/ads/ads_manager.dart';
 import '../4kPlayer/4k_player.dart';
 import '../4kPlayer/FlotingVideo/floting_video.dart';
 import '../Resume/watch_progress_bar.dart';
+import '../../features/tools/tool_launch.dart';
+import '../../features/tools/tool_strings.dart';
 
 
 
@@ -602,6 +604,7 @@ class PhotoTile extends StatelessWidget {
     final lang = context.watch<LocaleProvider>().locale.languageCode;
     String t(String key) => VideoStrings.t(lang, key);
     return GestureDetector(
+      onLongPressStart: (d) => showVideoTileMenu(context, d.globalPosition, photo: photo, photos: photos, initialIndex: initialIndex, onDelete: onDelete, onInfo: onInfo, onShare: onShare),
       onTap: () {
         InterstitialManager.instance.showIfEligible(
           onDone: () {
@@ -709,51 +712,7 @@ class PhotoTile extends StatelessWidget {
                 ),
               ),
               GestureDetector(
-                onTapDown: (details) {
-                  showMenu(
-                    context: context,
-                    position: RelativeRect.fromLTRB(
-                      details.globalPosition.dx,
-                      details.globalPosition.dy,
-                      MediaQuery.of(context).size.width -
-                          details.globalPosition.dx,
-                      MediaQuery.of(context).size.height,
-                    ),
-                    items: [
-                      _buildMenuItem(Icons.play_circle, "play", t('common_play'), Colors.blue),
-                      _buildMenuItem(Icons.delete, "delete", t('common_delete'), Colors.red),
-                      _buildMenuItem(Icons.info, "info", t('common_info'), Colors.teal),
-                      _buildMenuItem(Icons.share, "share", t('common_share'), AppPalette.textB),
-                    ],
-                  ).then((value) async {
-                    if (value == "play") {
-                      InterstitialManager.instance.showIfEligible(
-                        onDone: () {
-                          FloatingVideoManager.hide(); // ya close/remove/stop jo method tumhare manager me ho
-
-                          Navigator.push(
-                            context,
-                            MaterialPageRoute(
-                              settings: const RouteSettings(name: 'VideoPlayerScreen'),
-                              builder: (_) => FullScreenVideoPlayerFixed(
-                                videos: photos,
-                                initialIndex: initialIndex,
-                              ),
-                            ),
-                          );
-                        },
-                      );
-
-                    } else if (value == "delete") {
-                      onDelete();
-                    } else if (value == "info") {
-                      onInfo();
-                    } else if (value == "share") {
-                      onShare();
-
-                    }
-                  });
-                },
+                onTapDown: (d) => showVideoTileMenu(context, d.globalPosition, photo: photo, photos: photos, initialIndex: initialIndex, onDelete: onDelete, onInfo: onInfo, onShare: onShare),
                 child: Padding(
                   padding: EdgeInsets.only(left: 4.sp),
                   child: Icon(
@@ -766,24 +725,6 @@ class PhotoTile extends StatelessWidget {
             ],
           ),
         ),
-      ),
-    );
-  }
-
-  PopupMenuItem<String> _buildMenuItem(
-    IconData icon,
-    String value,
-    String label,
-    Color color,
-  ) {
-    return PopupMenuItem(
-      value: value,
-      child: Row(
-        children: [
-          Icon(icon, color: color, size: 20.sp),
-          const SizedBox(width: 8),
-          Text(label, style: TextStyle(fontFamily: 'Poppins', fontSize: 12.sp)),
-        ],
       ),
     );
   }
@@ -947,6 +888,7 @@ class GridviewList extends StatelessWidget {
           },
         );
       },
+      onLongPressStart: (d) => showVideoTileMenu(context, d.globalPosition, photo: photo, photos: photos, initialIndex: initialIndex, onDelete: onDelete, onInfo: onInfo, onShare: onShare),
       child: Card(
         elevation: 3,
         margin: EdgeInsets.symmetric(vertical: 5.sp, horizontal: 5.sp),
@@ -1042,49 +984,7 @@ class GridviewList extends StatelessWidget {
                     ),
                   ),
                   GestureDetector(
-                    onTapDown: (details) {
-                      showMenu(
-                        context: context,
-                        position: RelativeRect.fromLTRB(
-                          details.globalPosition.dx,
-                          details.globalPosition.dy,
-                          MediaQuery.of(context).size.width -
-                              details.globalPosition.dx,
-                          MediaQuery.of(context).size.height,
-                        ),
-                        items: [
-                          _buildMenuItem(Icons.play_circle, "play", t('common_play'), Colors.blue),
-                          _buildMenuItem(Icons.delete, "delete", t('common_delete'), Colors.red),
-                          _buildMenuItem(Icons.info, "info", t('common_info'), Colors.teal),
-                          _buildMenuItem(Icons.share, "share", t('common_share'), AppPalette.textB),
-                        ],
-                      ).then((value) async {
-                        if (value == "play") {
-                          InterstitialManager.instance.showIfEligible(
-                            onDone: () {
-                              FloatingVideoManager.hide(); // ya close/remove/stop jo method tumhare manager me ho
-
-                              Navigator.push(
-                                context,
-                                MaterialPageRoute(
-                                  settings: const RouteSettings(name: 'VideoPlayerScreen'),
-                                  builder: (_) => FullScreenVideoPlayerFixed(
-                                    videos: photos,
-                                    initialIndex: initialIndex,
-                                  ),
-                                ),
-                              );
-                            },
-                          );
-                        } else if (value == "delete") {
-                          onDelete();
-                        } else if (value == "info") {
-                          onInfo();
-                        } else if (value == "share") {
-                          onShare();
-                        }
-                      });
-                    },
+                    onTapDown: (d) => showVideoTileMenu(context, d.globalPosition, photo: photo, photos: photos, initialIndex: initialIndex, onDelete: onDelete, onInfo: onInfo, onShare: onShare),
                     child: Padding(
                       padding: EdgeInsets.only(left: 4.sp),
                       child: Icon(
@@ -1100,20 +1000,6 @@ class GridviewList extends StatelessWidget {
             ],
           ),
         ),
-      ),
-    );
-  }
-
-  PopupMenuItem<String> _buildMenuItem(
-      IconData icon, String value, String label, Color color) {
-    return PopupMenuItem(
-      value: value,
-      child: Row(
-        children: [
-          Icon(icon, color: color, size: 20.sp),
-          const SizedBox(width: 8),
-          Text(label, style: TextStyle(fontFamily: 'Poppins', fontSize: 12.sp)),
-        ],
       ),
     );
   }
@@ -1210,3 +1096,97 @@ class _FileSizeBadgeState extends State<_FileSizeBadge> {
   }
 }
 
+
+/// The ⋮ / long-press menu of a video in the list: play, delete, info,
+/// share, and the Status Splitter / Compressor tools.
+void showVideoTileMenu(
+  BuildContext context,
+  Offset at, {
+  required AssetEntity photo,
+  required List<AssetEntity> photos,
+  required int initialIndex,
+  required VoidCallback onDelete,
+  required VoidCallback onInfo,
+  required VoidCallback onShare,
+}) {
+  final lang = context.read<LocaleProvider>().locale.languageCode;
+  String t(String key) => VideoStrings.t(lang, key);
+  final isNew = ToolsNewBadge.show.value;
+
+  PopupMenuItem<String> item(IconData icon, String value, String label, Color color, {bool badge = false}) {
+    return PopupMenuItem(
+      value: value,
+      child: Row(
+        children: [
+          Icon(icon, color: color, size: 20.sp),
+          const SizedBox(width: 8),
+          Flexible(child: Text(label, style: TextStyle(fontFamily: 'Poppins', fontSize: 12.sp))),
+          if (badge) ...[
+            const SizedBox(width: 6),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+              decoration: BoxDecoration(
+                color: const Color(0xFF8B5CF6),
+                borderRadius: BorderRadius.circular(999),
+              ),
+              child: Text(
+                ToolStrings.t(lang, 'tool_new'),
+                style: const TextStyle(
+                  fontFamily: 'Poppins',
+                  color: Colors.white,
+                  fontSize: 9,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  final size = MediaQuery.of(context).size;
+  showMenu(
+    context: context,
+    position: RelativeRect.fromLTRB(at.dx, at.dy, size.width - at.dx, size.height),
+    items: [
+      item(Icons.play_circle, "play", t('common_play'), Colors.blue),
+      item(Icons.delete, "delete", t('common_delete'), Colors.red),
+      item(Icons.info, "info", t('common_info'), Colors.teal),
+      item(Icons.share, "share", t('common_share'), AppPalette.textB),
+      item(Icons.view_week_outlined, "split", ToolStrings.t(lang, 'st_menu'), const Color(0xFF16A34A),
+          badge: isNew),
+      item(Icons.compress_rounded, "compress", ToolStrings.t(lang, 'vc_menu'), const Color(0xFF8B5CF6),
+          badge: isNew),
+    ],
+  ).then((value) async {
+    if (!context.mounted) return;
+    if (value == "play") {
+      InterstitialManager.instance.showIfEligible(
+        onDone: () {
+          FloatingVideoManager.hide();
+          Navigator.push(
+            context,
+            MaterialPageRoute(
+              settings: const RouteSettings(name: 'VideoPlayerScreen'),
+              builder: (_) => FullScreenVideoPlayerFixed(
+                videos: photos,
+                initialIndex: initialIndex,
+              ),
+            ),
+          );
+        },
+      );
+    } else if (value == "delete") {
+      onDelete();
+    } else if (value == "info") {
+      onInfo();
+    } else if (value == "share") {
+      onShare();
+    } else if (value == "split") {
+      await openVideoToolForAsset(context, VideoTool.statusSplitter, photo);
+    } else if (value == "compress") {
+      await openVideoToolForAsset(context, VideoTool.compressor, photo);
+    }
+  });
+}

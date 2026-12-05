@@ -60,6 +60,8 @@ class MediaTools {
     int? height,
     bool removeAudio = false,
     bool removeVideo = false,
+    int? shortSide,
+    int? videoBitrate,
   }) async {
     final result = await _channel.invokeMethod<String>('export', {
       'path': path,
@@ -69,9 +71,28 @@ class MediaTools {
       'height': height,
       'removeAudio': removeAudio,
       'removeVideo': removeVideo,
+      // [shortSide] caps the smaller side (a portrait video stays portrait);
+      // [videoBitrate] is in bits per second.
+      'shortSide': shortSide,
+      'videoBitrate': videoBitrate,
     });
     return result ?? out;
   }
+
+  /// Copies [path] into Movies/[dir] as [name]. Returns `id` (MediaStore
+  /// id, Android 10+), `uri` and `where` (a readable location).
+  Future<Map<String, dynamic>> saveVideo(String path, {required String dir, required String name}) async {
+    final map = await _channel.invokeMapMethod<String, dynamic>('saveVideo', {
+      'path': path,
+      'dir': dir,
+      'name': name,
+    });
+    return map ?? const {};
+  }
+
+  /// Opens Movies/[dir] in the Files app; false when the phone can't.
+  Future<bool> openFolder(String dir) async =>
+      await _channel.invokeMethod<bool>('openFolder', {'dir': dir}) ?? false;
 
   Future<void> cancel() => _channel.invokeMethod('cancel');
 

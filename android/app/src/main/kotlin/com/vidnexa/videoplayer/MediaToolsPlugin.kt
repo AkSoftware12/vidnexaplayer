@@ -18,6 +18,8 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.effect.Presentation
 import androidx.media3.transformer.Composition
+import androidx.media3.transformer.DefaultEncoderFactory
+import androidx.media3.transformer.VideoEncoderSettings
 import androidx.media3.transformer.EditedMediaItem
 import androidx.media3.transformer.Effects
 import androidx.media3.transformer.ExportException
@@ -81,6 +83,16 @@ class MediaToolsPlugin(
                         call.argument<String>("path")!!,
                         call.argument<String>("name")!!,
                     )
+                }
+                "saveVideo" -> PluginWorker.run(result, "save_video_failed") {
+                    saveVideo(
+                        call.argument<String>("path")!!,
+                        call.argument<String>("dir")!!,
+                        call.argument<String>("name")!!,
+                    )
+                }
+                "openFolder" -> {
+                    result.success(openFolder(call.argument<String>("dir")!!))
                 }
                 else -> result.notImplemented()
             }
@@ -227,6 +239,10 @@ class MediaToolsPlugin(
             val height = (args["height"] as Number?)?.toInt()
             val removeAudio = args["removeAudio"] as Boolean? ?: false
             val removeVideo = args["removeVideo"] as Boolean? ?: false
+            // Status Splitter / Compressor: cap the short side (portrait
+            // videos stay portrait) and ask the encoder for a bitrate.
+            val shortSide = (args["shortSide"] as Number?)?.toInt()
+            val videoBitrate = (args["videoBitrate"] as Number?)?.toInt()
 
             File(out).parentFile?.mkdirs()
             File(out).delete()
@@ -240,10 +256,14 @@ class MediaToolsPlugin(
                 .setClippingConfiguration(clipping)
                 .build()
 
-            val videoEffects = if (!removeVideo && height != null) {
-                listOf(Presentation.createForHeight(height))
-            } else {
-                emptyList()
+            val fit = if (!removeVideo && shortSide != null) fitShortSide(path, shortSide) else null
+            val videoEffects = when {
+                removeVideo -> emptyList()
+                fit != null -> listOf(
+                    Presentation.createForWidthAndHeight(fit.first, fit.second, Presentation.LAYOUT_SCALE_TO_FIT)
+                )
+                height != null -> listOf(Presentation.createForHeight(height))
+                else -> emptyList()
             }
             val edited = EditedMediaItem.Builder(item)
                 .setRemoveAudio(removeAudio)
@@ -256,6 +276,15 @@ class MediaToolsPlugin(
                     if (removeVideo) setAudioMimeType(MimeTypes.AUDIO_AAC)
                     else setVideoMimeType(MimeTypes.VIDEO_H264)
                     if (!removeAudio) setAudioMimeType(MimeTypes.AUDIO_AAC)
+                    if (!removeVideo && videoBitrate != null && videoBitrate > 0) {
+                        setEncoderFactory(
+                            DefaultEncoderFactory.Builder(context)
+                                .setRequestedVideoEncoderSettings(
+                                    VideoEncoderSettings.Builder().setBitrate(videoBitrate).build()
+                                )
+                                .build()
+                        )
+                    }
                 }
                 .addListener(object : Transformer.Listener {
                     override fun onCompleted(composition: Composition, exportResult: ExportResult) {
@@ -282,6 +311,32 @@ class MediaToolsPlugin(
             Log.e(TAG, "export setup failed", t)
             finish()
             result.error("export_failed", t.message, null)
+        }
+    }
+
+    /**
+     * Display size (rotation applied) scaled so the short side is at most
+     * [maxShort]; null when the video is already that small. Even numbers,
+     * as H.264 encoders need.
+     */
+    private fun fitShortSide(path: String, maxShort: Int): Pair<Int, Int>? {
+        val r = MediaMetadataRetriever()
+        try {
+            r.setDataSource(path)
+            val vw = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: return null
+            val vh = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: return null
+            val rot = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
+            val (w, h) = if (rot == 90 || rot == 270) vh to vw else vw to vh
+            val short = minOf(w, h)
+            if (short <= 0 || short <= maxShort) return null
+            val scale = maxShort.toDouble() / short
+            fun even(x: Double) = (Math.round(x / 2.0) * 2).toInt().coerceAtLeast(2)
+            return even(w * scale) to even(h * scale)
+        } catch (t: Throwable) {
+            Log.w(TAG, "fitShortSide failed", t)
+            return null
+        } finally {
+            r.release()
         }
     }
 
@@ -339,6 +394,75 @@ class MediaToolsPlugin(
         src.copyTo(dest, overwrite = true)
         MediaScannerConnection.scanFile(context, arrayOf(dest.absolutePath), arrayOf("audio/mp4"), null)
         return dest.absolutePath
+    }
+
+    // ------------------------------------------------------------ save video
+
+    /**
+     * Copies [path] into Movies/[dir] (e.g. "Vidnexa/Status/My video") as
+     * [name]. Returns the MediaStore id (for playing it in the app), the
+     * content uri and a readable location.
+     */
+    private fun saveVideo(path: String, dir: String, name: String): Map<String, Any?> {
+        val src = File(path)
+        val rel = "${Environment.DIRECTORY_MOVIES}/$dir"
+        if (Build.VERSION.SDK_INT >= 29) {
+            val values = ContentValues().apply {
+                put(MediaStore.Video.Media.DISPLAY_NAME, name)
+                put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+                put(MediaStore.Video.Media.RELATIVE_PATH, rel)
+                put(MediaStore.Video.Media.IS_PENDING, 1)
+            }
+            val resolver = context.contentResolver
+            val uri = resolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)
+                ?: throw IllegalStateException("MediaStore insert failed")
+            try {
+                resolver.openOutputStream(uri)!!.use { o -> FileInputStream(src).use { it.copyTo(o) } }
+            } catch (t: Throwable) {
+                resolver.delete(uri, null, null) // no half-written video left behind
+                throw t
+            }
+            values.clear()
+            values.put(MediaStore.Video.Media.IS_PENDING, 0)
+            resolver.update(uri, values, null, null)
+            return mapOf("id" to uri.lastPathSegment, "uri" to uri.toString(), "where" to "$rel/$name")
+        }
+        @Suppress("DEPRECATION")
+        val folder = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES), dir)
+        folder.mkdirs()
+        val dest = File(folder, name)
+        src.copyTo(dest, overwrite = true)
+        MediaScannerConnection.scanFile(context, arrayOf(dest.absolutePath), arrayOf("video/mp4"), null)
+        return mapOf("id" to null, "uri" to Uri.fromFile(dest).toString(), "where" to dest.absolutePath)
+    }
+
+    /**
+     * Opens Movies/[dir] in the system Files app. Not every phone's file
+     * manager accepts a folder link, so this returns false when none did.
+     */
+    private fun openFolder(dir: String): Boolean {
+        val docId = "primary:${Environment.DIRECTORY_MOVIES}/$dir"
+        val uri = android.provider.DocumentsContract.buildDocumentUri(
+            "com.android.externalstorage.documents", docId,
+        )
+        val intents = listOf(
+            android.content.Intent(android.content.Intent.ACTION_VIEW)
+                .setDataAndType(uri, android.provider.DocumentsContract.Document.MIME_TYPE_DIR),
+            android.content.Intent(android.content.Intent.ACTION_VIEW)
+                .setDataAndType(uri, "resource/folder"),
+        )
+        for (i in intents) {
+            i.addFlags(
+                android.content.Intent.FLAG_ACTIVITY_NEW_TASK or
+                    android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+            )
+            try {
+                context.startActivity(i)
+                return true
+            } catch (_: Throwable) {
+            }
+        }
+        return false
     }
 
     fun dispose() {

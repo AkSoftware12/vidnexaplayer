@@ -46,6 +46,8 @@ import 'PopupPlayer/Speed/speed.dart';
 import 'PopupPlayer/Volume/volume.dart';
 import '../../features/cast/cast_controller.dart';
 import '../../features/cast/cast_widgets.dart';
+import '../../features/tools/tool_launch.dart';
+import '../../features/tools/tool_strings.dart';
 
 final globalPlayPause = PlayPauseSync();
 
@@ -2724,6 +2726,12 @@ class _FullScreenVideoPlayerSystemVolumeState
                                     partEnd: x.pointB))
                                 : null,
                             isNew: true),
+                        _vxTile(Icons.view_week_outlined, ToolStrings.t(_lang, 'st_menu'),
+                            hasFile ? close(() => _openVideoTool(VideoTool.statusSplitter, path)) : null,
+                            isNew: ToolsNewBadge.show.value),
+                        _vxTile(Icons.compress_rounded, ToolStrings.t(_lang, 'vc_menu'),
+                            hasFile ? close(() => _openVideoTool(VideoTool.compressor, path)) : null,
+                            isNew: ToolsNewBadge.show.value),
                         _vxTile(Icons.info_outline_rounded, _t('x_media_info'),
                             hasFile
                                 ? close(() => showMediaInfoSheet(context,
@@ -2878,6 +2886,18 @@ class _FullScreenVideoPlayerSystemVolumeState
       widget.videos.length > 1 &&
       (_currentIndex < widget.videos.length - 1 || _extras.mode != VideoPlayMode.inOrder);
   bool get _canPrev => _hasLocalList && widget.videos.length > 1 && _currentIndex > 0;
+
+  Future<void> _openVideoTool(VideoTool tool, String path) async {
+    await _player.pause();
+    if (!mounted) return;
+    final asset = _hasLocalList ? widget.videos[_currentIndex] : null;
+    final name = path.split('/').last;
+    final dot = name.lastIndexOf('.');
+    await openVideoTool(context, tool,
+        path: path,
+        title: asset?.title != null ? asset!.title!.replaceFirst(RegExp(r'\.[^.]+$'), '') : (dot > 0 ? name.substring(0, dot) : name),
+        asset: asset);
+  }
 
   Future<void> _openClip(String path) async {
     _player.pause();

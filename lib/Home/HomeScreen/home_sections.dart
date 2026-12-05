@@ -31,6 +31,8 @@ import '../HomeBottomnavigation/home_bottomNavigation.dart';
 import '../Me/me.dart' show openCastSettings;
 import 'folder_style.dart';
 import 'home2.dart' show VideoProvider;
+import '../../features/tools/tool_launch.dart';
+import '../../features/tools/tool_strings.dart';
 
 // The Home screen's sections below the banner: WhatsApp statuses, the video
 // to pick up again, a few folders, the premium card, and the Media and
@@ -1507,6 +1509,18 @@ class HomeToolsGrid extends StatelessWidget {
             const Color(0xFF7C3AED),
             h('fb_wireless'),
             (c) => _push(c, 'WirelessTransferScreen', const WirelessTransferPage()),
+          ),
+          _GridTile(
+            Icons.view_week_outlined,
+            const Color(0xFF16A34A),
+            ToolStrings.t(lang, 'st_tile'),
+            (c) => pickVideoForTool(c, VideoTool.statusSplitter),
+          ),
+          _GridTile(
+            Icons.compress_rounded,
+            const Color(0xFF8B5CF6),
+            ToolStrings.t(lang, 'vc_tile'),
+            (c) => pickVideoForTool(c, VideoTool.compressor),
           ),
           _GridTile(
             Icons.history_rounded,
