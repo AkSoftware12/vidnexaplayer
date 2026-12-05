@@ -99,7 +99,10 @@ class AdConfig {
   List<String> testDeviceIds = const [];
 
   // ---------- helpers ----------
-  bool get adsAllowed => !isPremium;
+  /// Kids Mode: no ad of any kind is requested or shown.
+  bool kidsMode = false;
+
+  bool get adsAllowed => !isPremium && !kidsMode;
   String get nativeSmallUnitId =>
       nativeNoVideoUnitId.isNotEmpty ? nativeNoVideoUnitId : nativeUnitId;
 

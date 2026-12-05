@@ -74,6 +74,7 @@ class MainActivity : AudioServiceFragmentActivity() {
     /// replaced the file browser's folder picker. See [MediaStorePlugin].
     private var mediaStore: MediaStorePlugin? = null
     private var mediaTools: MediaToolsPlugin? = null
+    private var kidsLock: KidsLockPlugin? = null
 
     /// Moves the floating video into Android's PiP window when the app is
     /// left. See [PipController].
@@ -273,6 +274,9 @@ class MainActivity : AudioServiceFragmentActivity() {
             flutterEngine.dartExecutor.binaryMessenger,
         )
 
+        // Kids Mode screen pinning (startLockTask) needs the Activity.
+        kidsLock = KidsLockPlugin(this, flutterEngine.dartExecutor.binaryMessenger)
+
         mediaTools = MediaToolsPlugin(
             applicationContext,
             flutterEngine.dartExecutor.binaryMessenger,
@@ -320,6 +324,8 @@ class MainActivity : AudioServiceFragmentActivity() {
         mediaStore = null
         mediaTools?.dispose()
         mediaTools = null
+        kidsLock?.dispose()
+        kidsLock = null
         pip?.dispose()
         pip = null
         channel?.setMethodCallHandler(null)

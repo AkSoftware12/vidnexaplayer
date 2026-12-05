@@ -20,6 +20,8 @@ import '../Billing/billing_service.dart';
 import '../ads/ad_units.dart';
 import '../ads/ads_manager.dart';
 import '../video_intent_service.dart';
+import '../features/kids/kids_home_page.dart';
+import '../features/kids/kids_mode.dart';
 
 
 class SplashScreen extends StatefulWidget {
@@ -80,6 +82,8 @@ class _SplashScreenState extends State<SplashScreen>
   Future<void> _startAdsThenContinue() async {
     // Cached entitlement, loaded in main() before runApp.
     configureAds(isPremium: BillingService.instance.isPremium);
+    // Kids Mode left on: its flag must be set before any ad is requested.
+    await KidsMode.instance.load();
     // Opened from a file manager or WhatsApp to play one file: straight to
     // the video, no App Open. The first ad can come when they back out.
     // Settled before init so that App Open isn't even loaded for that case.
@@ -123,13 +127,17 @@ class _SplashScreenState extends State<SplashScreen>
     // video push.
     navigator.pushReplacement(
       MaterialPageRoute(
-        builder: (_) => onboardingDone
+        builder: (_) => KidsMode.instance.active.value
+            ? const KidsHomePage()
+            : onboardingDone
             ? const HomeBottomNavigation()
             : const OnboardingScreen(),
         // Naam wahi jo yahan se khul raha hai — splash apne aap ko report
         // nahi karta, woh MaterialApp ka `home:` route hai.
         settings: RouteSettings(
-          name: onboardingDone ? 'HomeScreen' : 'OnboardingScreen',
+          name: KidsMode.instance.active.value
+              ? 'KidsHomeScreen'
+              : onboardingDone ? 'HomeScreen' : 'OnboardingScreen',
         ),
       ),
     );

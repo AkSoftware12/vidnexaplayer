@@ -41,6 +41,8 @@ import 'package:videoplayer/ads/ads_manager.dart';
 import '../../app_store/app_store.dart';
 import '../../features/equalizer/audio_effects_service.dart';
 import '../../features/equalizer/domain/eq_models.dart';
+import '../../features/kids/kids_setup_page.dart';
+import '../../features/kids/kids_strings.dart';
 import '../../features/equalizer/presentation/equalizer_sheet.dart';
 import '../HomeScreen/home2.dart';
 import '../Me/me.dart';
@@ -569,6 +571,14 @@ class _HomeBottomNavigationState extends State<HomeBottomNavigation> {
 
               Row(
                 children: [
+                  // Kids Mode: starts straight away once a parent has set
+                  // it up, otherwise opens the setup.
+                  IconButton(
+                    tooltip: KidsStrings.t(context.watch<LocaleProvider>().locale.languageCode, 'kd_icon_tip'),
+                    visualDensity: VisualDensity.compact,
+                    icon: const Icon(Icons.child_care_rounded, color: Colors.white),
+                    onPressed: () => openKidsMode(context),
+                  ),
                   // ✦ PRO — first in the right-hand cluster rather than last,
                   // so the notification bell keeps the far-right corner users
                   // already reach for. Hidden once bought: there is nothing

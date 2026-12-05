@@ -173,6 +173,34 @@ class AdsManager {
 
   static bool get isInitialized => _initialized;
 
+  /// Kids Mode: like premium, every ad stops — loaded ones are dropped and
+  /// the preloaders stop requesting. Turning it off brings ads back (unless
+  /// the user is premium).
+  static void setKidsMode(bool on) {
+    if (Ads.config.kidsMode == on) return;
+    Ads.config.kidsMode = on;
+    Ads.premiumChanged.value++;
+    if (on) {
+      if (!_initialized) return; // nothing was started, nothing to stop
+      for (final p in NativeAdPool.all) {
+        p.disposeAll();
+      }
+      BannerAdPool.instance.disposeAll();
+      unawaited(AppOpenManager.instance.stop());
+      unawaited(InterstitialManager.instance.stop());
+      unawaited(RewardedManager.instance.stop());
+      return;
+    }
+    if (Ads.config.isPremium) return;
+    if (_initialized) {
+      unawaited(AppOpenManager.instance.start());
+      unawaited(InterstitialManager.instance.start());
+      ViewAdPools.fillAll(nativeTypes: const [TemplateType.small]);
+      return;
+    }
+    _restartInitIfNeeded();
+  }
+
   /// User ne premium khareeda: turant sab ads band.
   static void setPremium(bool premium) {
     if (Ads.config.isPremium == premium) return;

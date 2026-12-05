@@ -39,6 +39,8 @@ import '../../DarkMode/accent_preset.dart';
 import '../../NotifyListeners/LanguageProvider/home_strings.dart';
 import '../../features/recap/recap_strings.dart';
 import '../../features/recap/recap_widgets.dart';
+import '../../features/kids/kids_setup_page.dart';
+import '../../features/kids/kids_strings.dart';
 
 // ─────────────────────────────────────────────────────────────────────────────
 //  THEME  (Light / White)
@@ -1254,6 +1256,21 @@ class _PlaybackAlerts extends StatelessWidget {
           MaterialPageRoute(
             settings: const RouteSettings(name: 'RecapListScreen'),
             builder: (_) => const RecapListPage(),
+          ),
+        ),
+      ),
+      // Kids Mode setup (a parent's feature).
+      _SettingRow(
+        icon: Icons.child_care_rounded,
+        color: const Color(0xFFF59E0B),
+        title: KidsStrings.t(lang, 'kd_title'),
+        sub: KidsStrings.t(lang, 'kd_settings_sub'),
+        trailing: Icon(Icons.chevron_right_rounded, color: AppPalette.textS),
+        onTap: () => Navigator.push(
+          context,
+          MaterialPageRoute(
+            settings: const RouteSettings(name: 'KidsSetupScreen'),
+            builder: (_) => const KidsSetupPage(),
           ),
         ),
       ),

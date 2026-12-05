@@ -7,6 +7,7 @@ import 'LocalMusic/AUDIOCONTROLLER/global_audio_controller.dart';
 import 'VideoPLayer/4kPlayer/4k_player.dart';
 import 'ads/fullscreen_ads.dart';
 import 'app_globals.dart';
+import 'features/kids/kids_mode.dart';
 
 /// Media handed to the app by another app via "Open with", plus the
 /// mimeType/display-name the native side resolved for it.
@@ -58,13 +59,14 @@ class VideoIntentService {
   static PendingIntentMedia? _pending;
 
   /// `true` when media from an external intent is waiting to be shown.
-  static bool get hasPendingVideo => _pending != null;
+  /// Never while Kids Mode is on: "Open with" must not open the full player.
+  static bool get hasPendingVideo => _pending != null && !KidsMode.instance.active.value;
 
   /// Returns the pending media exactly once.
   static PendingIntentMedia? consumePendingVideo() {
     final media = _pending;
     _pending = null;
-    return media;
+    return KidsMode.instance.active.value ? null : media;
   }
 
   /// Last uri actually opened, so a genuine cold boot can't double-open one
@@ -173,6 +175,7 @@ class VideoIntentService {
       }
 
       if (!claimForOpening(media.uri)) return;
+      if (KidsMode.instance.active.value) return; // child can't open other files
 
       final navigator = navigatorKey.currentState;
       if (navigator == null) return;
