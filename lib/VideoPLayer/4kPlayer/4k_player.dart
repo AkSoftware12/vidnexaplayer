@@ -48,6 +48,8 @@ import '../../features/cast/cast_controller.dart';
 import '../../features/cast/cast_widgets.dart';
 import '../../features/recap/recap_log.dart';
 import '../../features/recap/recap_stats.dart';
+import '../../features/sleep/sleep_watch.dart';
+import '../../features/sleep/sleep_ui.dart';
 import '../../features/tools/tool_launch.dart';
 import '../../features/tools/tool_strings.dart';
 
@@ -603,6 +605,7 @@ class _FullScreenVideoPlayerSystemVolumeState
         double volume,
         ) {
       if (!mounted) return;
+      _sleep?.activity(); // a volume key press: someone is awake
       setState(() {
         _systemVolume = volume * 100;
       });
@@ -704,6 +707,13 @@ class _FullScreenVideoPlayerSystemVolumeState
           return false;
         }
       },
+    );
+
+    // Sleep Detect: gallery videos only, never while casting.
+    _sleep = SleepWatch(
+      player: _player,
+      videoId: () => _hasLocalList ? _resumeKey : null,
+      casting: () => _casting,
     );
 
     // Playing state sync (global play/pause)
@@ -849,6 +859,7 @@ class _FullScreenVideoPlayerSystemVolumeState
 
     final file = await widget.videos[_currentIndex].fileOrNull;
     _recapFolder = file == null ? null : bucketIdOf(file.parent.path);
+    unawaited(_sleep?.onVideoOpened());
 
     // The file lookup above can take a while (MediaStore/cloud-backed
     // resolution); if the user backed out of the screen while it was
@@ -2415,6 +2426,7 @@ class _FullScreenVideoPlayerSystemVolumeState
   @override
   void dispose() {
     RecapLog.video.stop();
+    _sleep?.dispose();
     // Record the resume point while the native player is still alive. The
     // write itself is async and deliberately not awaited — dispose() can't be.
     final resumeKey = _resumeKey;
@@ -2864,6 +2876,9 @@ class _FullScreenVideoPlayerSystemVolumeState
                         value: prefs.holdFor2x.value,
                         onChanged: prefs.setHoldFor2x,
                       ),
+                      const SizedBox(height: 10),
+                      // Sleep Detect.
+                      SleepSettingsTile(lang: _lang),
                     ],
                   ),
                 ),
@@ -2905,6 +2920,8 @@ class _FullScreenVideoPlayerSystemVolumeState
         title: asset?.title != null ? asset!.title!.replaceFirst(RegExp(r'\.[^.]+$'), '') : (dot > 0 ? name.substring(0, dot) : name),
         asset: asset);
   }
+
+  SleepWatch? _sleep;
 
   /// Gallery folder (bucket id) of the playing video, for the Recap's
   /// hidden-folder filter.
@@ -3391,7 +3408,10 @@ class _FullScreenVideoPlayerSystemVolumeState
     // android:enableOnBackInvokedCallback="true" (Android 13+ predictive back),
     // so the PiP hand-off silently stopped working. `PopScope` is the API that
     // works with the new back dispatcher.
-    return PopScope(
+    return SleepLayer(
+      watch: _sleep,
+      lang: _lang,
+      child: PopScope(
       // A video opened with "Open with" holds the system back once, so
       // returning into the app can carry the same exit interstitial as the
       // top bar's back button.
@@ -4015,7 +4035,7 @@ class _FullScreenVideoPlayerSystemVolumeState
           ),
         ),
       ),
-    );
+    ));
   }
 
   // helpers

@@ -33,6 +33,7 @@ import 'folder_style.dart';
 import 'home2.dart' show VideoProvider;
 import '../../features/tools/tool_launch.dart';
 import '../../features/tools/tool_strings.dart';
+import '../../features/sleep/sleep_service.dart';
 
 // The Home screen's sections below the banner: WhatsApp statuses, the video
 // to pick up again, a few folders, the premium card, and the Media and
@@ -375,6 +376,7 @@ class _ContinueWatchingSectionState extends State<ContinueWatchingSection> {
   @override
   void initState() {
     super.initState();
+    SleepService.instance.load(); // moon icons on videos fallen asleep in
     PlaybackPositionStore.revision.addListener(_refresh);
     // The recent list lives in preferences and nothing else on Home reads
     // it at start-up (the old Recently Played row did), so load it here —
@@ -965,6 +967,21 @@ class _ResumeCard extends StatelessWidget {
             Stack(
               children: [
                 _ResumeThumb(item: item, width: _width),
+                // Sleep Detect: fell asleep in this one.
+                Positioned(
+                  left: 6,
+                  top: 6,
+                  child: ValueListenableBuilder<Map<String, SleepSpot>>(
+                    valueListenable: SleepService.instance.spots,
+                    builder: (_, spots, _) => spots.containsKey(item.asset.id)
+                        ? Container(
+                            padding: const EdgeInsets.all(4),
+                            decoration: const BoxDecoration(color: Colors.black54, shape: BoxShape.circle),
+                            child: const Icon(Icons.nightlight_round, color: Color(0xFFFBBF24), size: 14),
+                          )
+                        : const SizedBox.shrink(),
+                  ),
+                ),
                 // Its own tap target, so a near miss resumes the video rather
                 // than removing it, and a remove never starts playback.
                 Positioned(
