@@ -108,6 +108,13 @@ class AppOpenManager {
     await start();
   }
 
+  /// Screens that never get an App Open ad, whatever the remote config
+  /// says: the Monthly Recap is ad-free.
+  static const Set<String> _alwaysExcluded = {'RecapScreen', 'RecapListScreen'};
+
+  bool _excludedScreen(String? screen) =>
+      screen != null && (_alwaysExcluded.contains(screen) || _c.appOpenExcludedScreens.contains(screen));
+
   /// Background -> foreground par App Open dikhana.
   void listenAppForeground() {
     _sub ??= AppStateEventNotifier.appStateStream.listen((state) {
@@ -169,7 +176,7 @@ class AppOpenManager {
         Ads.log(_tag, 'Opened from another app');
         return finish();
       }
-      if (currentScreen != null && _c.appOpenExcludedScreens.contains(currentScreen)) {
+      if (_excludedScreen(currentScreen)) {
         Ads.log(_tag, 'Excluded screen: $currentScreen');
         return finish();
       }

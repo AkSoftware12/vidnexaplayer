@@ -11,6 +11,7 @@ import '../AudioServiceInit/audio_service_init.dart';
 import '../BackgroundAudioHandler/background_audio_handler.dart';
 import '../MusicLibrary/music_library_store.dart';
 import '../../features/playback/playback_coordinator.dart';
+import '../../features/recap/recap_log.dart';
 
 class GlobalAudioController {
   static final GlobalAudioController _instance =
@@ -71,6 +72,8 @@ class GlobalAudioController {
   void _bindStreams() {
     // Play counts feed the Library's "Most played".
     _itemSub = handler.mediaItem.listen((item) {
+      // Monthly Recap: a new track while playing is a new session.
+      if (item != null && player.playing) _recapMusic(item);
       final id = item?.id;
       if (id == null || id == _lastCountedId) return;
       _lastCountedId = id;
@@ -105,6 +108,12 @@ class GlobalAudioController {
       if (state.playing) {
         unawaited(PlaybackCoordinator.instance.onMusicPlaying());
       }
+      final item = handler.mediaItem.value;
+      if (state.playing && item != null && state.processingState != ProcessingState.completed) {
+        _recapMusic(item);
+      } else {
+        RecapLog.music.pause();
+      }
 
       final hasQueue = handler.queue.value.isNotEmpty;
 
@@ -129,6 +138,10 @@ class GlobalAudioController {
         ms <= 0 ? null : Duration(milliseconds: ms);
       }
     });
+  }
+
+  void _recapMusic(MediaItem item) {
+    RecapLog.music.play(item.id, title: item.title, artist: item.artist);
   }
 
   // ---------------- Player controls (device-safe) ----------------

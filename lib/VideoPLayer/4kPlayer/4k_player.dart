@@ -46,6 +46,8 @@ import 'PopupPlayer/Speed/speed.dart';
 import 'PopupPlayer/Volume/volume.dart';
 import '../../features/cast/cast_controller.dart';
 import '../../features/cast/cast_widgets.dart';
+import '../../features/recap/recap_log.dart';
+import '../../features/recap/recap_stats.dart';
 import '../../features/tools/tool_launch.dart';
 import '../../features/tools/tool_strings.dart';
 
@@ -713,6 +715,7 @@ class _FullScreenVideoPlayerSystemVolumeState
       } else {
         PlaybackCoordinator.instance.onVideoPaused();
       }
+      _recapPlaying(playing);
 
       if (!mounted) return;
       globalPlayPause.update(playing);
@@ -840,9 +843,12 @@ class _FullScreenVideoPlayerSystemVolumeState
     } catch (_) {}
 
     _resumeKey = widget.videos[_currentIndex].id;
+    RecapLog.video.stop(); // a new video is a new Recap session
+    _recapFolder = null;
     _lastPersistedPosition = Duration.zero;
 
     final file = await widget.videos[_currentIndex].fileOrNull;
+    _recapFolder = file == null ? null : bucketIdOf(file.parent.path);
 
     // The file lookup above can take a while (MediaStore/cloud-backed
     // resolution); if the user backed out of the screen while it was
@@ -2408,6 +2414,7 @@ class _FullScreenVideoPlayerSystemVolumeState
 
   @override
   void dispose() {
+    RecapLog.video.stop();
     // Record the resume point while the native player is still alive. The
     // write itself is async and deliberately not awaited — dispose() can't be.
     final resumeKey = _resumeKey;
@@ -2897,6 +2904,28 @@ class _FullScreenVideoPlayerSystemVolumeState
         path: path,
         title: asset?.title != null ? asset!.title!.replaceFirst(RegExp(r'\.[^.]+$'), '') : (dot > 0 ? name.substring(0, dot) : name),
         asset: asset);
+  }
+
+  /// Gallery folder (bucket id) of the playing video, for the Recap's
+  /// hidden-folder filter.
+  String? _recapFolder;
+
+  /// Monthly Recap: counts play time of gallery videos only — Vault and
+  /// network streams open by URL and are never logged.
+  void _recapPlaying(bool playing) {
+    if (!playing) {
+      RecapLog.video.pause();
+      return;
+    }
+    if (!_hasLocalList || _currentIndex >= widget.videos.length) return;
+    final a = widget.videos[_currentIndex];
+    final title = a.title ?? '';
+    RecapLog.video.play(
+      a.id,
+      title: cleanTitle(title),
+      series: seriesNameOf(title),
+      folder: _recapFolder,
+    );
   }
 
   Future<void> _openClip(String path) async {

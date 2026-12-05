@@ -91,6 +91,13 @@ class MediaToolsPlugin(
                         call.argument<String>("name")!!,
                     )
                 }
+                "saveImage" -> PluginWorker.run(result, "save_image_failed") {
+                    saveImage(
+                        call.argument<String>("path")!!,
+                        call.argument<String>("dir")!!,
+                        call.argument<String>("name")!!,
+                    )
+                }
                 "openFolder" -> {
                     result.success(openFolder(call.argument<String>("dir")!!))
                 }
@@ -434,6 +441,35 @@ class MediaToolsPlugin(
         src.copyTo(dest, overwrite = true)
         MediaScannerConnection.scanFile(context, arrayOf(dest.absolutePath), arrayOf("video/mp4"), null)
         return mapOf("id" to null, "uri" to Uri.fromFile(dest).toString(), "where" to dest.absolutePath)
+    }
+
+    /** Copies a PNG at [path] into Pictures/[dir] as [name]. */
+    private fun saveImage(path: String, dir: String, name: String): String {
+        val src = File(path)
+        val rel = "${Environment.DIRECTORY_PICTURES}/$dir"
+        if (Build.VERSION.SDK_INT >= 29) {
+            val values = ContentValues().apply {
+                put(MediaStore.Images.Media.DISPLAY_NAME, name)
+                put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+                put(MediaStore.Images.Media.RELATIVE_PATH, rel)
+                put(MediaStore.Images.Media.IS_PENDING, 1)
+            }
+            val resolver = context.contentResolver
+            val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                ?: throw IllegalStateException("MediaStore insert failed")
+            resolver.openOutputStream(uri)!!.use { o -> FileInputStream(src).use { it.copyTo(o) } }
+            values.clear()
+            values.put(MediaStore.Images.Media.IS_PENDING, 0)
+            resolver.update(uri, values, null, null)
+            return "$rel/$name"
+        }
+        @Suppress("DEPRECATION")
+        val folder = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), dir)
+        folder.mkdirs()
+        val dest = File(folder, name)
+        src.copyTo(dest, overwrite = true)
+        MediaScannerConnection.scanFile(context, arrayOf(dest.absolutePath), arrayOf("image/png"), null)
+        return dest.absolutePath
     }
 
     /**

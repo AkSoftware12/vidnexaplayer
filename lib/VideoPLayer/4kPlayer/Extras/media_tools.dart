@@ -90,6 +90,10 @@ class MediaTools {
     return map ?? const {};
   }
 
+  /// Copies a PNG into Pictures/[dir] as [name]; returns where it went.
+  Future<String> saveImage(String path, {required String dir, required String name}) async =>
+      await _channel.invokeMethod<String>('saveImage', {'path': path, 'dir': dir, 'name': name}) ?? '';
+
   /// Opens Movies/[dir] in the Files app; false when the phone can't.
   Future<bool> openFolder(String dir) async =>
       await _channel.invokeMethod<bool>('openFolder', {'dir': dir}) ?? false;

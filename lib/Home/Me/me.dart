@@ -37,6 +37,8 @@ import '../../Notification/push_preference.dart';
 import '../../NotifyListeners/LanguageProvider/app_language.dart';
 import '../../DarkMode/accent_preset.dart';
 import '../../NotifyListeners/LanguageProvider/home_strings.dart';
+import '../../features/recap/recap_strings.dart';
+import '../../features/recap/recap_widgets.dart';
 
 // ─────────────────────────────────────────────────────────────────────────────
 //  THEME  (Light / White)
@@ -1240,6 +1242,21 @@ class _PlaybackAlerts extends StatelessWidget {
         );
 
     final rows = <Widget>[
+      // Monthly Recap: the last 12 months.
+      _SettingRow(
+        icon: Icons.auto_awesome_rounded,
+        color: const Color(0xFF7C3AED),
+        title: RecapStrings.t(lang, 'rc_settings'),
+        sub: RecapStrings.t(lang, 'rc_settings_sub'),
+        trailing: Icon(Icons.chevron_right_rounded, color: AppPalette.textS),
+        onTap: () => Navigator.push(
+          context,
+          MaterialPageRoute(
+            settings: const RouteSettings(name: 'RecapListScreen'),
+            builder: (_) => const RecapListPage(),
+          ),
+        ),
+      ),
       // Shared by the video and music players; the chips show which of the
       // two has it switched on, since they are separate.
       _SettingRow(

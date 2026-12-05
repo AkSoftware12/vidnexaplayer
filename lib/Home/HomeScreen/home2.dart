@@ -18,6 +18,7 @@ import 'all_folders_screen.dart';
 import 'hidden_folders.dart';
 import 'folder_style.dart';
 import 'home_sections.dart';
+import '../../features/recap/recap_widgets.dart';
 
 class VideoProvider with ChangeNotifier {
   static const _key = 'recently_played_videos';
@@ -322,6 +323,9 @@ class _HomeScreenState extends State<DemoHomeScreen>
                         children: [
 
                           HomeStatusRow(key: _statusRowKey),
+
+                          // Monthly Recap, days 1–7 of the month.
+                          const RecapHomeCard(),
 
                           // Native ad, styled as one more card in the feed.
                           HybridAdSlot(
