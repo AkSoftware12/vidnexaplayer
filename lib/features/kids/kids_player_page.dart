@@ -1,94 +1,64 @@
 import 'dart:async';
 
-import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart';
-import 'package:media_kit_video/media_kit_video.dart';
 import 'package:photo_manager/photo_manager.dart';
 import 'package:provider/provider.dart';
 import 'package:volume_controller/volume_controller.dart';
 
 import '../../NotifyListeners/LanguageProvider/language_provider.dart';
-import '../../VideoPLayer/safe_player_dispose.dart';
+import '../../VideoPLayer/4kPlayer/4k_player.dart';
 import 'kids_clock.dart';
 import 'kids_home_page.dart';
 import 'kids_mode.dart';
 import 'kids_pin.dart';
 import 'kids_strings.dart';
 
-/// The child's player: play/pause, ±10 s, volume (within the parent's
-/// cap) and full screen — nothing else. Counts watch time and stops gently
-/// when today's time is used up.
-class KidsPlayerPage extends StatefulWidget {
-  const KidsPlayerPage({super.key, required this.videos, required this.index});
-
-  final List<AssetEntity> videos;
-  final int index;
-
-  @override
-  State<KidsPlayerPage> createState() => _KidsPlayerPageState();
+/// Plays [videos] from [index] in the app's own player, limited for a
+/// child (see FullScreenVideoPlayerFixed.kidsMode). If today's time is
+/// already used up, the "time's up" screen comes instead.
+Future<void> playForKids(BuildContext context, List<AssetEntity> videos, int index) {
+  final s = KidsMode.instance.settings.value;
+  final page = KidsMode.instance.today.timeUp(s.limitMinutes)
+      ? const KidsTimeUpPage()
+      : FullScreenVideoPlayerFixed(videos: videos, initialIndex: index, kidsMode: true);
+  return Navigator.push(
+    context,
+    MaterialPageRoute(settings: const RouteSettings(name: 'KidsPlayerScreen'), builder: (_) => page),
+  );
 }
 
-class _KidsPlayerPageState extends State<KidsPlayerPage> {
-  late final Player _player = Player();
-  late final VideoController _controller = VideoController(_player);
-  late final int _index = widget.index;
+/// Runs inside the player while Kids Mode is on: counts watching time,
+/// keeps the volume under the parent's cap (keys and swipes too), and when
+/// the day's time runs out fades the sound, pauses and calls [onTimeUp].
+class KidsWatchClock {
+  KidsWatchClock(this.player, {required this.onTimeUp}) {
+    _tick = Timer.periodic(const Duration(seconds: 1), (_) => _onTick());
+    try {
+      _volSub = VolumeController.instance.addListener(_capVolume, fetchInitialVolume: true);
+    } catch (_) {}
+  }
+
+  final Player player;
+  final VoidCallback onTimeUp;
   Timer? _tick;
-  int _unsaved = 0;
-  bool _controls = true;
-  bool _full = false;
-  bool _timeUp = false;
-  double _volume = 0.5;
   StreamSubscription<double>? _volSub;
+  int _unsaved = 0;
+  bool _done = false;
 
   KidsSettings get _s => KidsMode.instance.settings.value;
 
-  @override
-  void initState() {
-    super.initState();
-    _initVolume();
-    if (KidsMode.instance.today.timeUp(_s.limitMinutes)) {
-      _timeUp = true;
-    } else {
-      _open();
-    }
-    _tick = Timer.periodic(const Duration(seconds: 1), (_) => _onTick());
-  }
-
-  Future<void> _initVolume() async {
-    try {
-      VolumeController.instance.showSystemUI = false;
-      final v = await VolumeController.instance.getVolume();
-      await _setVolume(v);
-      // Hardware volume keys can't go past the cap either.
-      _volSub = VolumeController.instance.addListener((v) {
-        final c = capVolume(v, capOn: _s.volumeCapOn, cap: _s.volumeCap);
-        if (c < v - 0.01) VolumeController.instance.setVolume(c);
-        if (mounted) setState(() => _volume = c);
-      }, fetchInitialVolume: false);
-    } catch (_) {}
-  }
-
-  Future<void> _setVolume(double v) async {
+  void _capVolume(double v) {
     final c = capVolume(v, capOn: _s.volumeCapOn, cap: _s.volumeCap);
-    if (mounted) setState(() => _volume = c);
-    try {
-      await VolumeController.instance.setVolume(c);
-    } catch (_) {}
-  }
-
-  Future<void> _open() async {
-    final file = await widget.videos[_index].file;
-    if (file == null || !mounted) return;
-    await _player.open(Media(file.path));
+    if (c < v - 0.01) VolumeController.instance.setVolume(c);
   }
 
   void _onTick() {
-    if (_timeUp || !_player.state.playing) return;
+    if (_done || !player.state.playing) return;
     _unsaved++;
     if (_unsaved >= 10) _flush();
     final left = KidsMode.instance.today.remainingSeconds(_s.limitMinutes);
-    if (left != null && left - _unsaved <= 0) _stopForToday();
+    if (left != null && left - _unsaved <= 0) _stop();
   }
 
   void _flush() {
@@ -97,143 +67,34 @@ class _KidsPlayerPageState extends State<KidsPlayerPage> {
     _unsaved = 0;
   }
 
-  /// Fades the sound out over ~3 s, then pauses and shows "time's up".
-  Future<void> _stopForToday() async {
-    _timeUp = true;
+  /// Fades the sound out over ~3 s, then pauses.
+  Future<void> _stop() async {
+    _done = true;
     _flush();
-    for (var v = 100.0; v > 0; v -= 10) {
-      await _player.setVolume(v);
+    final v0 = player.state.volume;
+    for (var i = 9; i >= 0; i--) {
+      await player.setVolume(v0 * i / 10);
       await Future<void>.delayed(const Duration(milliseconds: 300));
     }
-    await _player.pause();
-    await _player.setVolume(100);
-    if (mounted) setState(() {});
+    await player.pause();
+    await player.setVolume(v0);
+    onTimeUp();
   }
 
-  Future<void> _addTime(String lang) async {
-    if (!await askKidsPin(context, lang)) return;
-    await KidsMode.instance.addBonus();
-    if (!mounted) return;
-    setState(() => _timeUp = false);
-    if (_player.state.playlist.medias.isEmpty) {
-      await _open();
-    } else {
-      await _player.play();
-    }
-  }
-
-  Future<void> _setFull(bool on) async {
-    setState(() => _full = on);
-    await SystemChrome.setPreferredOrientations(on
-        ? [DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight]
-        : [DeviceOrientation.portraitUp]);
-    await SystemChrome.setEnabledSystemUIMode(on ? SystemUiMode.immersiveSticky : SystemUiMode.edgeToEdge);
-  }
-
-  @override
   void dispose() {
     _tick?.cancel();
-    _flush();
     _volSub?.cancel();
-    disposePlayerSafely(_player);
-    SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
-    SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final lang = context.watch<LocaleProvider>().locale.languageCode;
-    if (_timeUp) return _TimeUpView(lang: lang, onMore: () => _addTime(lang));
-
-    Widget round(IconData icon, VoidCallback onTap, {double size = 34}) => Material(
-          color: Colors.white24,
-          shape: const CircleBorder(),
-          child: IconButton(iconSize: size, color: Colors.white, icon: Icon(icon), onPressed: onTap),
-        );
-
-    return PopScope(
-      canPop: !_full,
-      onPopInvokedWithResult: (didPop, _) {
-        if (!didPop && _full) _setFull(false);
-      },
-      child: Scaffold(
-        backgroundColor: Colors.black,
-        body: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: () => setState(() => _controls = !_controls),
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              Video(controller: _controller, controls: null, fill: Colors.black),
-              if (_controls) ...[
-                if (!_full)
-                  Positioned(
-                    top: MediaQuery.paddingOf(context).top + 8,
-                    left: 8,
-                    child: round(Icons.arrow_back_rounded, () => Navigator.maybePop(context), size: 28),
-                  ),
-                Center(
-                  child: StreamBuilder<bool>(
-                    stream: _player.stream.playing,
-                    builder: (_, s) {
-                      final playing = s.data ?? false;
-                      return Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          round(Icons.replay_10_rounded,
-                              () => _player.seek(_player.state.position - const Duration(seconds: 10))),
-                          const SizedBox(width: 24),
-                          round(playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
-                              () => playing ? _player.pause() : _player.play(),
-                              size: 56),
-                          const SizedBox(width: 24),
-                          round(Icons.forward_10_rounded,
-                              () => _player.seek(_player.state.position + const Duration(seconds: 10))),
-                        ],
-                      );
-                    },
-                  ),
-                ),
-                Positioned(
-                  left: 16,
-                  right: 16,
-                  bottom: MediaQuery.paddingOf(context).bottom + 12,
-                  child: Row(
-                    children: [
-                      const Icon(Icons.volume_up_rounded, color: Colors.white),
-                      Expanded(
-                        child: Slider(
-                          value: _volume,
-                          // The slider itself stops at the parent's cap.
-                          max: _s.volumeCapOn ? _s.volumeCap : 1,
-                          activeColor: kKidsYellow,
-                          onChanged: _setVolume,
-                        ),
-                      ),
-                      round(_full ? Icons.fullscreen_exit_rounded : Icons.fullscreen_rounded,
-                          () => _setFull(!_full), size: 28),
-                    ],
-                  ),
-                ),
-              ],
-            ],
-          ),
-        ),
-      ),
-    );
+    _flush();
   }
 }
 
 /// "Time's up for today! See you tomorrow" — more time only with the PIN.
-class _TimeUpView extends StatelessWidget {
-  const _TimeUpView({required this.lang, required this.onMore});
-
-  final String lang;
-  final VoidCallback onMore;
+class KidsTimeUpPage extends StatelessWidget {
+  const KidsTimeUpPage({super.key});
 
   @override
   Widget build(BuildContext context) {
+    final lang = context.watch<LocaleProvider>().locale.languageCode;
     String t(String k) => KidsStrings.t(lang, k);
     return Scaffold(
       backgroundColor: kKidsCream,
@@ -255,7 +116,11 @@ class _TimeUpView extends StatelessWidget {
                     style: const TextStyle(fontFamily: 'Poppins', fontSize: 20, color: Colors.black87)),
                 const SizedBox(height: 36),
                 OutlinedButton.icon(
-                  onPressed: onMore,
+                  onPressed: () async {
+                    if (!await askKidsPin(context, lang)) return;
+                    await KidsMode.instance.addBonus();
+                    if (context.mounted) Navigator.maybePop(context);
+                  },
                   icon: const Icon(Icons.lock_rounded),
                   label: Text(t('kd_timeup_more').replaceAll('{n}', '$kKidsBonusMinutes')),
                 ),

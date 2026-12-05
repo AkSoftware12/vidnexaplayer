@@ -288,7 +288,13 @@ class MediaToolsPlugin(
                         setEncoderFactory(
                             DefaultEncoderFactory.Builder(context)
                                 .setRequestedVideoEncoderSettings(
-                                    VideoEncoderSettings.Builder().setBitrate(videoBitrate).build()
+                                    VideoEncoderSettings.Builder()
+                                        .setBitrate(videoBitrate)
+                                        // Hardware encoders overshoot a VBR target
+                                        // on small videos; CBR keeps the size close
+                                        // to the estimate. (Unsupported → fallback.)
+                                        .setBitrateMode(android.media.MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR)
+                                        .build()
                                 )
                                 .build()
                         )

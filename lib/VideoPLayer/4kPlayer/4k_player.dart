@@ -51,6 +51,7 @@ import '../../features/recap/recap_stats.dart';
 import '../../features/sleep/sleep_watch.dart';
 import '../../features/sleep/sleep_ui.dart';
 import '../../features/intro/intro_ui.dart';
+import '../../features/kids/kids_player_page.dart';
 import '../../features/wallpaper/wallpaper_page.dart';
 import '../../features/tools/tool_launch.dart';
 import '../../features/tools/tool_strings.dart';
@@ -76,6 +77,10 @@ class FullScreenVideoPlayerFixed extends StatefulWidget {
   /// out into the app is the first moment one may appear.
   final bool openedFromOtherApp;
 
+  /// Kids Mode: the same player with only play/pause, ±seek, volume (kept
+  /// under the parent's cap) and full screen; watching time is counted and
+  /// playback stops gently when today's time is used up.
+  final bool kidsMode;
   const FullScreenVideoPlayerFixed({
     super.key,
     this.videos = const [],
@@ -84,6 +89,7 @@ class FullScreenVideoPlayerFixed extends StatefulWidget {
     this.externalPlayer,
     this.externalController,
     this.openedFromOtherApp = false,
+    this.kidsMode = false,
   });
 
   @override
@@ -717,6 +723,16 @@ class _FullScreenVideoPlayerSystemVolumeState
       videoId: () => _hasLocalList ? _resumeKey : null,
       casting: () => _casting,
     );
+
+    if (widget.kidsMode) {
+      _kids = KidsWatchClock(_player, onTimeUp: () {
+        if (!mounted) return;
+        Navigator.pushReplacement(
+          context,
+          MaterialPageRoute(builder: (_) => const KidsTimeUpPage()),
+        );
+      });
+    }
 
     // Playing state sync (global play/pause)
     _playingSub = _player.stream.playing.listen((playing) {
@@ -2429,6 +2445,7 @@ class _FullScreenVideoPlayerSystemVolumeState
   void dispose() {
     RecapLog.video.stop();
     _sleep?.dispose();
+    _kids?.dispose();
     // Record the resume point while the native player is still alive. The
     // write itself is async and deliberately not awaited — dispose() can't be.
     final resumeKey = _resumeKey;
@@ -2936,6 +2953,7 @@ class _FullScreenVideoPlayerSystemVolumeState
   }
 
   SleepWatch? _sleep;
+  KidsWatchClock? _kids;
 
   /// Gallery folder (bucket id) of the playing video, for the Recap's
   /// hidden-folder filter.
@@ -3749,7 +3767,8 @@ class _FullScreenVideoPlayerSystemVolumeState
                           top: isLandscape ? 0.sp : 40.sp,
                         ),
                         child:
-                        _hasLocalList
+                        // Kids Mode: just back + title (no menu, cast or playlist).
+                        _hasLocalList && !widget.kidsMode
                             ? CustomVideoAppBar(
                           // Only the top bar shows the cleaned name; cast,
                           // lists and the notification keep the file name.
@@ -3807,8 +3826,8 @@ class _FullScreenVideoPlayerSystemVolumeState
                         )
                             : Container(
                           child: _StreamTopBar(
-                            title: appBarTitle,
-                            onCast: () => _openCast(appBarTitle),
+                            title: widget.kidsMode ? cleanTitle(appBarTitle) : appBarTitle,
+                            onCast: widget.kidsMode ? null : () => _openCast(appBarTitle),
                             onBack: () {
                               // Paused first, as above.
                               _player.pause();
@@ -3830,6 +3849,9 @@ class _FullScreenVideoPlayerSystemVolumeState
 
                     Column(
                       children: [
+                        // Side tools (screenshot, rotate, audio, filters, HDR,
+                        // volume boost, speed, PiP): not in Kids Mode.
+                        if (!widget.kidsMode)
                         Stack(
                           children: [
                             Align(
@@ -3983,6 +4005,7 @@ class _FullScreenVideoPlayerSystemVolumeState
                         Row(
                           mainAxisAlignment: MainAxisAlignment.center,
                           children: [
+                            if (!widget.kidsMode)
                             IconButton(
                               icon: const Icon(Icons.lock_open),
                               color: Colors.white,
@@ -3991,6 +4014,7 @@ class _FullScreenVideoPlayerSystemVolumeState
                               iconSize: sideSize,
                               onPressed: _toggleLock,
                             ),
+                            if (!widget.kidsMode)
                             IconButton(
                               icon: const Icon(Icons.skip_previous),
                               color: Colors.white,
@@ -4027,6 +4051,7 @@ class _FullScreenVideoPlayerSystemVolumeState
                                 seconds: VideoPlayerPrefs.instance.seekSeconds.value,
                               )),
                             ),
+                            if (!widget.kidsMode)
                             IconButton(
                               icon: const Icon(Icons.skip_next),
                               color: Colors.white,
@@ -4034,6 +4059,14 @@ class _FullScreenVideoPlayerSystemVolumeState
                               onPressed: _canNext ? _playNext : null,
                               disabledColor: Colors.white24,
                             ),
+                            if (widget.kidsMode)
+                              IconButton(
+                                icon: const Icon(Icons.fullscreen_rounded),
+                                color: Colors.white,
+                                iconSize: sideSize + 4,
+                                onPressed: _toggleOrientation,
+                              )
+                            else
                             IconButton(
                               icon: Icon(
                                 _resizeMode == VideoResizeMode.fit

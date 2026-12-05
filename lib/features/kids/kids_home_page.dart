@@ -78,13 +78,8 @@ class _KidsHomePageState extends State<KidsHomePage> {
   }
 
   Future<void> _play(List<AssetEntity> list, int index, String lang) async {
-    await Navigator.push(
-      context,
-      MaterialPageRoute(
-        settings: const RouteSettings(name: 'KidsPlayerScreen'),
-        builder: (_) => KidsPlayerPage(videos: list, index: index),
-      ),
-    );
+    // The app's own player, limited for a child.
+    await playForKids(context, list, index);
     if (mounted) setState(() {});
   }
 

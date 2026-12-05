@@ -573,12 +573,24 @@ class _HomeBottomNavigationState extends State<HomeBottomNavigation> {
                 children: [
                   // Kids Mode: starts straight away once a parent has set
                   // it up, otherwise opens the setup.
-                  IconButton(
-                    tooltip: KidsStrings.t(context.watch<LocaleProvider>().locale.languageCode, 'kd_icon_tip'),
-                    visualDensity: VisualDensity.compact,
-                    icon: const Icon(Icons.child_care_rounded, color: Colors.white),
-                    onPressed: () => openKidsMode(context),
+                  // Same pale square as the language button, so it reads on
+                  // the light end of the bar gradient too.
+                  Tooltip(
+                    message: KidsStrings.t(context.watch<LocaleProvider>().locale.languageCode, 'kd_icon_tip'),
+                    child: GestureDetector(
+                      onTap: () => openKidsMode(context),
+                      child: Container(
+                        decoration: BoxDecoration(
+                          color: Colors.grey.shade100,
+                          border: Border.all(color: const Color(0xFFDDE3EE)),
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        padding: const EdgeInsets.all(8),
+                        child: const Icon(Icons.child_care_rounded, color: Colors.black),
+                      ),
+                    ),
                   ),
+                  const SizedBox(width: 8),
                   // ✦ PRO — first in the right-hand cluster rather than last,
                   // so the notification bell keeps the far-right corner users
                   // already reach for. Hidden once bought: there is nothing
