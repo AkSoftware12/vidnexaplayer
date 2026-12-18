@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Home-screen widgets. Names and descriptions are shown in the phone's
+     widget list (system language). The texts inside the widgets are replaced
+     by the app with its own language once it has run. -->
+<resources>
+    <string name="vxw_music_name">Vidnexa Music</string>
+    <string name="vxw_music_desc">Song, artist and ⏮ ⏯ ⏭ without opening the app</string>
+    <string name="vxw_continue_name">Vidnexa Continue watching</string>
+    <string name="vxw_continue_desc">Pick up your last unfinished video</string>
+    <string name="vxw_shortcuts_name">Vidnexa Shortcuts</string>
+    <string name="vxw_shortcuts_desc">Videos, Music, Private Vault and Clean Up in one tap</string>
+
+    <string name="vxw_music_label">Vidnexa Music</string>
+    <string name="vxw_music_idle">Nothing playing</string>
+    <string name="vxw_music_idle_sub">Tap to open Music</string>
+    <string name="vxw_play">Play</string>
+    <string name="vxw_pause">Pause</string>
+    <string name="vxw_previous">Previous</string>
+    <string name="vxw_next">Next</string>
+    <string name="vxw_continue_label">Continue</string>
+    <string name="vxw_open_videos">Open Videos</string>
+    <string name="vxw_no_unfinished">No unfinished video</string>
+    <string name="vxw_sc_videos">Videos</string>
+    <string name="vxw_sc_music">Music</string>
+    <string name="vxw_sc_vault">Vault</string>
+    <string name="vxw_sc_cleanup">Clean Up</string>
+</resources>

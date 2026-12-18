@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Home-screen widgets: built-in light colours (Vidnexa Purple). Used until
+     the app reports its theme; values-night has the dark set (Midnight Ink),
+     so the widgets stay readable when the phone is in dark mode. -->
+<resources>
+    <color name="vxw_bg">#FFFFFFFF</color>
+    <color name="vxw_tile">#FFEEEAFE</color>
+    <color name="vxw_text">#FF14112B</color>
+    <color name="vxw_text2">#FF5F5A75</color>
+    <color name="vxw_accent">#FF4F14D0</color>
+    <color name="vxw_on_accent">#FFFFFFFF</color>
+    <color name="vxw_track">#FFE6E1FA</color>
+</resources>

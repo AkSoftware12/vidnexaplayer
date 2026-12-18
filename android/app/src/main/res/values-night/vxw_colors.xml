@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="vxw_bg">#FF191538</color>
+    <color name="vxw_tile">#FF2A2552</color>
+    <color name="vxw_text">#FFF4F1FF</color>
+    <color name="vxw_text2">#FFA9A3C9</color>
+    <color name="vxw_accent">#FF9F7AEA</color>
+    <color name="vxw_on_accent">#FF14112B</color>
+    <color name="vxw_track">#FF34305C</color>
+</resources>

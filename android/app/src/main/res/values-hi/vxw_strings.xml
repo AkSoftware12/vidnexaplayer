@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="vxw_music_name">Vidnexa म्यूज़िक</string>
+    <string name="vxw_music_desc">गाना, कलाकार और ⏮ ⏯ ⏭, ऐप खोले बिना</string>
+    <string name="vxw_continue_name">Vidnexa देखना जारी रखें</string>
+    <string name="vxw_continue_desc">आख़िरी अधूरी video वहीं से चलाएँ</string>
+    <string name="vxw_shortcuts_name">Vidnexa शॉर्टकट</string>
+    <string name="vxw_shortcuts_desc">Videos, Music, Private Vault और Clean Up एक टैप में</string>
+
+    <string name="vxw_music_label">Vidnexa म्यूज़िक</string>
+    <string name="vxw_music_idle">कुछ नहीं चल रहा</string>
+    <string name="vxw_music_idle_sub">Music खोलने के लिए टैप करें</string>
+    <string name="vxw_play">चलाएँ</string>
+    <string name="vxw_pause">रोकें</string>
+    <string name="vxw_previous">पिछला</string>
+    <string name="vxw_next">अगला</string>
+    <string name="vxw_continue_label">जारी रखें</string>
+    <string name="vxw_open_videos">Videos खोलें</string>
+    <string name="vxw_no_unfinished">कोई अधूरी video नहीं</string>
+    <string name="vxw_sc_videos">Videos</string>
+    <string name="vxw_sc_music">Music</string>
+    <string name="vxw_sc_vault">Vault</string>
+    <string name="vxw_sc_cleanup">Clean Up</string>
+</resources>
