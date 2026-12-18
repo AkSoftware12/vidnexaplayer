@@ -11,6 +11,7 @@ import '../../NotifyListeners/LanguageProvider/video_strings.dart';
 import '../../VideoPLayer/4kPlayer/Extras/video_extras.dart';
 import '../../VideoPLayer/Resume/playback_position_store.dart';
 import '../../VideoPLayer/safe_player_dispose.dart';
+import '../../VideoPLayer/live_video_players.dart';
 import '../intro/intro_match.dart';
 import '../intro/intro_service.dart';
 import 'tv_ui.dart';
@@ -42,7 +43,7 @@ class TvPlayerPage extends StatefulWidget {
 }
 
 class _TvPlayerPageState extends State<TvPlayerPage> {
-  late final Player _player = Player();
+  late final Player _player = LiveVideoPlayers.track(Player());
   late final VideoController _video = VideoController(_player);
   late final VideoExtras _x = VideoExtras(_player);
   late int _i = widget.index;

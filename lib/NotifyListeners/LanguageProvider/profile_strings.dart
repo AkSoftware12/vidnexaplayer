@@ -28,7 +28,6 @@ class ProfileStrings {
       'profile_hi_there': 'Hi there',
       'profile_edit_profile': 'Edit profile',
       'profile_top_features': 'Top features',
-      'profile_stream_card_sub': 'From a link',
       'profile_status_card_sub': 'Viewed statuses',
       'profile_cast_card_sub': 'Phone to TV',
       'profile_look_feel': 'Look & feel',
@@ -80,8 +79,6 @@ class ProfileStrings {
       'profile_section_premium': '✦  Premium',
       'profile_section_support': '✦  Support',
 
-      'profile_stream_title': 'Stream',
-      'profile_stream_sub': 'Play a video from a link',
       'profile_badge_new': 'NEW',
       'profile_status_saver_title': 'Status Saver',
       // No third-party brand name: Play's impersonation / IP policy treats a
@@ -281,7 +278,6 @@ class ProfileStrings {
       'profile_hi_there': 'नमस्ते',
       'profile_edit_profile': 'प्रोफ़ाइल बदलें',
       'profile_top_features': 'खास फ़ीचर',
-      'profile_stream_card_sub': 'लिंक से चलाएँ',
       'profile_status_card_sub': 'देखे गए स्टेटस',
       'profile_cast_card_sub': 'फ़ोन से टीवी',
       'profile_look_feel': 'रूप और रंग',
@@ -333,8 +329,6 @@ class ProfileStrings {
       'profile_section_premium': '✦  प्रीमियम',
       'profile_section_support': '✦  सहायता',
 
-      'profile_stream_title': 'स्ट्रीम',
-      'profile_stream_sub': 'लिंक से वीडियो चलाएं',
       'profile_badge_new': 'नया',
       'profile_status_saver_title': 'स्टेटस सेवर',
       'profile_status_saver_sub': 'आपके कॉन्टैक्ट्स के शेयर किए गए स्टेटस सेव करें',

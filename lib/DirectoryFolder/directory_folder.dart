@@ -1,3 +1,4 @@
+import 'package:videoplayer/Utils/pm_filter.dart';
 import 'dart:io';
 import 'package:file_manager/file_manager.dart';
 import 'package:material_ui/material_ui.dart';
@@ -282,6 +283,7 @@ class _DirectoryFolderState extends State<DirectoryFolder> {
     final albums = await PhotoManager.getAssetPathList(
       type: RequestType.video,
       hasAll: true,
+      filterOption: await PmFilter.option(),
     );
 
     for (final album in albums) {

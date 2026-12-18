@@ -6,7 +6,8 @@ class ColorSelect {
   /// Read directly by ~116 call sites that predate the theme's colorScheme;
   /// see ThemeProvider._applyAccent for why this is a static bridge.
   static Color maineColor = HexColor('#4e14d1');
-  static final maineColor2=HexColor('#081740');
+  /// Bottom bar / mini player. Mutable so the app theme can re-colour it.
+  static Color maineColor2=HexColor('#081740');
   static final subtextColor=HexColor('#4B5563');
   static final titletextColor=HexColor('#111827');
 

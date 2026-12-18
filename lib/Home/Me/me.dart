@@ -19,7 +19,6 @@ import '../../Utils/app_palette.dart';
 import 'package:videoplayer/ads/ads_manager.dart';
 import '../../DeviceSpace/device_space.dart';
 import '../../LockScreen/LockScreen/lock_screen.dart';
-import '../../NetWork Stream/stream_video.dart';
 import '../../NotifyListeners/AppBar/app_bar_color.dart';
 import '../../NotifyListeners/LanguageProvider/language_picker_sheet.dart';
 import '../../NotifyListeners/LanguageProvider/language_provider.dart';
@@ -37,10 +36,16 @@ import '../../Notification/push_preference.dart';
 import '../../NotifyListeners/LanguageProvider/app_language.dart';
 import '../../DarkMode/accent_preset.dart';
 import '../../NotifyListeners/LanguageProvider/home_strings.dart';
+import '../../NotifyListeners/LanguageProvider/feature_strings.dart';
+import '../../features/air_gesture/air_gesture_service.dart';
+import '../../features/air_gesture/air_gesture_ui.dart';
+import '../../features/audio_lang/audio_language.dart';
+import '../../features/audio_lang/audio_language_sheet.dart';
 import '../../features/recap/recap_strings.dart';
 import '../../features/recap/recap_widgets.dart';
 import '../../features/kids/kids_setup_page.dart';
 import '../../features/kids/kids_strings.dart';
+import '../../features/themes/themes_rows.dart';
 
 // ─────────────────────────────────────────────────────────────────────────────
 //  THEME  (Light / White)
@@ -368,7 +373,7 @@ class _UserProfilePageState extends State<UserProfilePage> with TickerProviderSt
 
     // ✅ FIX 8: Removed addPostFrameCallback from build() — moved to initState()
 
-    final accent = theme.isDark ? theme.accent.onDarkSeed : theme.accent.seed;
+    final accent = theme.accentColor;
     final premium = context.watch<BillingService>().isPremium;
     String t(String key) => ProfileStrings.t(lang, key);
 
@@ -878,14 +883,6 @@ class _TopFeatures extends StatelessWidget {
     return Row(
       children: [
         card(
-          icon: Icons.cast_rounded,
-          color: const Color(0xFF2563EB),
-          title: t('profile_stream_title'),
-          sub: t('profile_stream_card_sub'),
-          onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const VideoPlayerStream(), settings: const RouteSettings(name: 'NetworkStreamScreen'))),
-        ),
-        SizedBox(width: 10.sp),
-        card(
           icon: Icons.download_rounded,
           color: const Color(0xFF16A34A),
           title: t('profile_status_saver_title'),
@@ -961,6 +958,7 @@ class _LookAndFeel extends StatelessWidget {
     final lang = context.watch<LocaleProvider>().locale.languageCode;
     String t(String key) => ProfileStrings.t(lang, key);
     final scaleIndex = ThemeProvider.textScales.indexOf(theme.textScale).clamp(0, 3);
+    final own = theme.usesThemeColours;
 
     return Container(
       decoration: _cardBox(),
@@ -980,7 +978,7 @@ class _LookAndFeel extends StatelessWidget {
                   child: _ThemeOption(
                     mode: mode,
                     label: t(key),
-                    selected: theme.themeMode == mode,
+                    selected: theme.chosenMode == mode,
                     accent: accent,
                     onTap: () => context.read<ThemeProvider>().setMode(mode),
                   ),
@@ -989,9 +987,14 @@ class _LookAndFeel extends StatelessWidget {
             ],
           ),
           SizedBox(height: 18.sp),
-          _rowLabel(t('profile_accent_colour'), trailing: theme.accent.label),
+          _rowLabel(t('profile_accent_colour'),
+              trailing: own ? null : theme.accent.label),
           SizedBox(height: 10.sp),
-          Row(
+          // A new theme has its own accent: dots dimmed, a tap goes back to
+          // classic light/dark with that accent.
+          Opacity(
+            opacity: own ? 0.4 : 1,
+            child: Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               for (final preset in AccentPreset.values)
@@ -1001,11 +1004,11 @@ class _LookAndFeel extends StatelessWidget {
                     duration: const Duration(milliseconds: 180),
                     width: 52.sp,
                     height: 52.sp,
-                    padding: EdgeInsets.all(preset == theme.accent ? 3.sp : 0),
+                    padding: EdgeInsets.all(!own && preset == theme.accent ? 3.sp : 0),
                     decoration: BoxDecoration(
                       shape: BoxShape.circle,
                       border: Border.all(
-                        color: preset == theme.accent ? preset.seed : Colors.transparent,
+                        color: !own && preset == theme.accent ? preset.seed : Colors.transparent,
                         width: 2,
                       ),
                     ),
@@ -1018,7 +1021,7 @@ class _LookAndFeel extends StatelessWidget {
                           end: Alignment.bottomRight,
                         ),
                       ),
-                      child: preset == theme.accent
+                      child: !own && preset == theme.accent
                           ? Icon(Icons.check_rounded, color: Colors.white, size: 22.sp)
                           : null,
                     ),
@@ -1026,6 +1029,14 @@ class _LookAndFeel extends StatelessWidget {
                 ),
             ],
           ),
+          ),
+          if (own) ...[
+            SizedBox(height: 6.sp),
+            Text(
+              ownColourNote(lang),
+              style: TextStyle(fontFamily: 'Poppins', fontSize: 11.5.sp, color: AppPalette.textS),
+            ),
+          ],
           SizedBox(height: 18.sp),
           Row(
             children: [
@@ -1085,6 +1096,9 @@ class _LookAndFeel extends StatelessWidget {
               ],
             ),
           ),
+          // Themes: the one new line under Text size.
+          SizedBox(height: 12.sp),
+          const ThemesLookRow(),
         ],
       ),
     );
@@ -1289,6 +1303,30 @@ class _PlaybackAlerts extends StatelessWidget {
           ],
         ),
         onTap: () => openEqualizerPage(context),
+      ),
+      // Air Gesture: wave over the earpiece to control the players.
+      ValueListenableBuilder<AirGestureSettings>(
+        valueListenable: AirGestureService.instance.settings,
+        builder: (context, s, _) => _SettingRow(
+          icon: Icons.waving_hand_rounded,
+          color: const Color(0xFF059669),
+          title: FeatureStrings.t(lang, 'air_title'),
+          sub: FeatureStrings.t(lang, 'air_row_sub'),
+          trailing: _StateChip(s.enabled ? 'On' : 'Off', s.enabled),
+          onTap: () => openAirGestureSettings(context),
+        ),
+      ),
+      // Playback: every movie with this audio language opens in it.
+      ValueListenableBuilder<String?>(
+        valueListenable: AudioLangPrefs.instance.preferred,
+        builder: (context, code, _) => _SettingRow(
+          icon: Icons.headphones_rounded,
+          color: const Color(0xFF7C3AED),
+          title: FeatureStrings.t(lang, 'audio_pref_row'),
+          sub: audioLanguageFor(code)?.label ?? FeatureStrings.t(lang, 'audio_pref_none'),
+          trailing: Icon(Icons.chevron_right_rounded, color: AppPalette.textS),
+          onTap: () => showPreferredAudioLanguageSheet(context),
+        ),
       ),
       ValueListenableBuilder<bool>(
         valueListenable: PushPreference.enabled,

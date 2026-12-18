@@ -152,6 +152,15 @@ class PlaybackCoordinator {
     }
   }
 
+  /// Whether an attached video player is playing right now.
+  bool get isVideoPlayingNow {
+    try {
+      return _isVideoPlaying?.call() ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
   /// Test/debug hook: whether music is waiting on a video to finish.
   @visibleForTesting
   bool get musicPausedByVideo => _musicPausedByVideo;

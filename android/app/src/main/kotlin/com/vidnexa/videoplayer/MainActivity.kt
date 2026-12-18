@@ -9,6 +9,7 @@ import android.util.Log
 import com.ryanheise.audioservice.AudioServiceFragmentActivity
 import com.ryanheise.audioservice.AudioServicePlugin
 import com.vidnexa.videoplayer.audiofx.AudioEffectsPlugin
+import com.vidnexa.videoplayer.widgets.HomeWidgetsPlugin
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
@@ -21,6 +22,7 @@ class MainActivity : AudioServiceFragmentActivity() {
 
     private companion object {
         const val CHANNEL = "open_video_channel"
+        const val TAG = "VidnexaMain"
     }
 
     /// Uri of the media the app was opened with, as a plain string.
@@ -79,9 +81,21 @@ class MainActivity : AudioServiceFragmentActivity() {
     private var intro: IntroPlugin? = null
     private var tv: TvPlugin? = null
 
+    /// Home-screen widgets: their data from Dart, and their taps back to it.
+    private var homeWidgets: HomeWidgetsPlugin? = null
+
+    /// Ringtone cutter (cut, save, set as default sound). See [RingtonePlugin].
+    private var ringtone: RingtonePlugin? = null
+
+    /// Air Gesture sensors, registered only while a player listens.
+    private var airGesture: AirGesturePlugin? = null
+
     /// Moves the floating video into Android's PiP window when the app is
     /// left. See [PipController].
     private var pip: PipController? = null
+
+    /// Themes: clocks for the 24-hour unlock and the battery-saver state.
+    private var themeSystem: ThemeSystemPlugin? = null
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
@@ -140,8 +154,29 @@ class MainActivity : AudioServiceFragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        holdFirstDrawUntilFlutterFrame()
-        handleIntent(intent)
+        // Cosmetic only (splash hand-over). Some Android TV builds have a
+        // broken / missing SplashScreen implementation; never let that kill
+        // the launch.
+        try {
+            holdFirstDrawUntilFlutterFrame()
+        } catch (t: Throwable) {
+            Log.e(TAG, "holdFirstDrawUntilFlutterFrame failed", t)
+        }
+        try {
+            handleIntent(intent)
+        } catch (t: Throwable) {
+            Log.e(TAG, "handleIntent failed", t)
+        }
+    }
+
+    /// Builds one native bridge; a failure is logged and that feature is
+    /// simply absent, instead of one plugin taking the whole app down at
+    /// startup (seen on Android TV boxes missing phone services/sensors).
+    private inline fun <T> safePlugin(name: String, create: () -> T): T? = try {
+        create()
+    } catch (t: Throwable) {
+        Log.e(TAG, "Failed to start $name", t)
+        null
     }
 
     /**
@@ -171,6 +206,19 @@ class MainActivity : AudioServiceFragmentActivity() {
 
             override fun onFlutterUiNoLongerDisplayed() {}
         }
+        // The safety cap is scheduled before the draw is blocked, so nothing
+        // failing in between can leave the window undrawn for good.
+        android.os.Handler(mainLooper).postDelayed({
+            if (!ready) {
+                ready = true
+                try {
+                    renderer.removeIsDisplayingFlutterUiListener(listener)
+                } catch (_: Throwable) {
+                }
+                content.invalidate()
+            }
+        }, 4000)
+
         renderer.addIsDisplayingFlutterUiListener(listener)
 
         content.viewTreeObserver.addOnPreDrawListener(
@@ -183,26 +231,28 @@ class MainActivity : AudioServiceFragmentActivity() {
             },
         )
 
-        android.os.Handler(mainLooper).postDelayed({
-            if (!ready) {
-                ready = true
-                renderer.removeIsDisplayingFlutterUiListener(listener)
-                content.invalidate()
-            }
-        }, 4000)
-
         // Even then, Flutter's surface reaches the screen a frame or two after
         // the window's first draw, and the system's default exit fades the
         // splash over that still-empty window. Take the exit over: keep the
         // splash a beat longer, then drop it in one go — the frame below is
         // the same picture, so the swap does not show.
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
-            splashScreen.setOnExitAnimationListener { splashView ->
-                // Posted on the main looper, not on splashView: a View's own
-                // post() only runs once it is attached, and when the splash
-                // view isn't (seen on a relaunch into a new task) the removal
-                // never ran — the system splash stayed over the app for good.
-                android.os.Handler(mainLooper).postDelayed({ splashView.remove() }, 250)
+            try {
+                splashScreen.setOnExitAnimationListener { splashView ->
+                    // Posted on the main looper, not on splashView: a View's own
+                    // post() only runs once it is attached, and when the splash
+                    // view isn't (seen on a relaunch into a new task) the removal
+                    // never ran — the system splash stayed over the app for good.
+                    android.os.Handler(mainLooper).postDelayed({
+                        try {
+                            splashView.remove()
+                        } catch (t: Throwable) {
+                            Log.e(TAG, "splashView.remove failed", t)
+                        }
+                    }, 250)
+                }
+            } catch (t: Throwable) {
+                Log.e(TAG, "setOnExitAnimationListener failed", t)
             }
         }
     }
@@ -210,7 +260,13 @@ class MainActivity : AudioServiceFragmentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        handleIntent(intent)
+        // Same guard as onCreate: a misbehaving content provider must not
+        // take the app down.
+        try {
+            handleIntent(intent)
+        } catch (t: Throwable) {
+            Log.e(TAG, "handleIntent failed", t)
+        }
     }
 
     /// Openable content:// uris expose their real filename via
@@ -231,6 +287,8 @@ class MainActivity : AudioServiceFragmentActivity() {
 
     private fun handleIntent(intent: Intent?) {
         Log.d("VidnexaIntent", "handleIntent: action=${intent?.action} data=${intent?.data} type=${intent?.type}")
+        // A tap on one of our home-screen widgets (see HomeWidgetsPlugin).
+        if (HomeWidgetsPlugin.onIntent(intent)) return
         if (intent?.action != Intent.ACTION_VIEW) return
         val uri = intent.data ?: return
 
@@ -262,37 +320,26 @@ class MainActivity : AudioServiceFragmentActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
 
-        audioEffects = AudioEffectsPlugin(
-            applicationContext,
-            flutterEngine.dartExecutor.binaryMessenger,
-        )
+        val messenger = flutterEngine.dartExecutor.binaryMessenger
 
-        mediaSize = MediaSizePlugin(
-            applicationContext,
-            flutterEngine.dartExecutor.binaryMessenger,
-        )
-
-        mediaStore = MediaStorePlugin(
-            applicationContext,
-            flutterEngine.dartExecutor.binaryMessenger,
-        )
-
+        audioEffects = safePlugin("AudioEffectsPlugin") { AudioEffectsPlugin(applicationContext, messenger) }
+        mediaSize = safePlugin("MediaSizePlugin") { MediaSizePlugin(applicationContext, messenger) }
+        mediaStore = safePlugin("MediaStorePlugin") { MediaStorePlugin(applicationContext, messenger) }
         // Kids Mode screen pinning (startLockTask) needs the Activity.
-        kidsLock = KidsLockPlugin(this, flutterEngine.dartExecutor.binaryMessenger)
+        kidsLock = safePlugin("KidsLockPlugin") { KidsLockPlugin(this, messenger) }
         // Which earphone is connected, for per-device Audio sync.
-        audioRoute = AudioRoutePlugin(applicationContext, flutterEngine.dartExecutor.binaryMessenger)
+        audioRoute = safePlugin("AudioRoutePlugin") { AudioRoutePlugin(applicationContext, messenger) }
         // Skip Intro: audio fingerprints of Series Mode episodes.
-        intro = IntroPlugin(applicationContext, flutterEngine.dartExecutor.binaryMessenger)
+        intro = safePlugin("IntroPlugin") { IntroPlugin(applicationContext, messenger) }
         // Android TV: isTv, storage volumes / USB drives.
-        tv = TvPlugin(applicationContext, flutterEngine.dartExecutor.binaryMessenger)
+        tv = safePlugin("TvPlugin") { TvPlugin(applicationContext, messenger) }
+        mediaTools = safePlugin("MediaToolsPlugin") { MediaToolsPlugin(applicationContext, messenger) }
+        ringtone = safePlugin("RingtonePlugin") { RingtonePlugin(applicationContext, messenger) }
+        airGesture = safePlugin("AirGesturePlugin") { AirGesturePlugin(applicationContext, messenger) }
+        pip = safePlugin("PipController") { PipController(this, messenger) }
+        homeWidgets = safePlugin("HomeWidgetsPlugin") { HomeWidgetsPlugin(applicationContext, messenger) }
 
-        mediaTools = MediaToolsPlugin(
-            applicationContext,
-            flutterEngine.dartExecutor.binaryMessenger,
-        )
-
-        pip = PipController(this, flutterEngine.dartExecutor.binaryMessenger)
-
+        themeSystem = safePlugin("ThemeSystemPlugin") { ThemeSystemPlugin(applicationContext, messenger) }
         engineChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "vidnexa/engine")
 
         channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL)
@@ -341,10 +388,20 @@ class MainActivity : AudioServiceFragmentActivity() {
         intro = null
         tv?.dispose()
         tv = null
+        ringtone?.dispose()
+        ringtone = null
+        airGesture?.dispose()
+        airGesture = null
         pip?.dispose()
         pip = null
+        themeSystem?.dispose()
+        themeSystem = null
+        homeWidgets?.dispose()
+        homeWidgets = null
         channel?.setMethodCallHandler(null)
         channel = null
+        // onDestroy must not ask an engine that is already being torn down.
+        engineChannel = null
         super.cleanUpFlutterEngine(flutterEngine)
     }
 }

@@ -24,6 +24,9 @@ import 'OfflineSongs/presentation/pages/home/views/artists_view.dart';
 import 'OfflineSongs/presentation/pages/home/views/genres_view.dart';
 import 'OfflineSongs/presentation/pages/home/views/songs_view.dart';
 import 'package:videoplayer/ads/ads_manager.dart';
+import '../../NotifyListeners/LanguageProvider/feature_strings.dart';
+import '../../features/ringtone/ringtone_cutter_page.dart';
+import '../../features/ringtone/ringtone_saved_page.dart';
 
 class OfflineMusicTabScreen extends StatefulWidget {
   const OfflineMusicTabScreen({super.key});
@@ -258,6 +261,31 @@ class _OfflineMusicTabScreenState extends State<OfflineMusicTabScreen>
           const SizedBox(width: 10),
           tile(SongCollection.whatsapp),
         ]),
+        const SizedBox(height: 10),
+        // Tools: the ringtone cutter and the ringtones made with it.
+        Row(children: [
+          Expanded(
+            child: _ToolButton(
+              icon: Icons.content_cut_rounded,
+              label: FeatureStrings.t(lang, 'rt_tools_cutter'),
+              onTap: () => pickAndOpenRingtoneCutter(context),
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: _ToolButton(
+              icon: Icons.library_music_outlined,
+              label: FeatureStrings.t(lang, 'rt_tools_mine'),
+              onTap: () => Navigator.push(
+                context,
+                MaterialPageRoute(
+                  settings: const RouteSettings(name: 'MyRingtonesScreen'),
+                  builder: (_) => const MyRingtonesPage(),
+                ),
+              ),
+            ),
+          ),
+        ]),
       ],
     );
   }
@@ -410,6 +438,51 @@ class _OfflineMusicTabScreenState extends State<OfflineMusicTabScreen>
 }
 
 /// Keeps the Songs / Artists / … chips on screen while the lists scroll.
+/// A compact tool row button in the Music tab (Ringtone cutter, My ringtones).
+class _ToolButton extends StatelessWidget {
+  const _ToolButton({required this.icon, required this.label, required this.onTap});
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: MusicColors.card,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: BorderSide(color: MusicColors.border),
+      ),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(14),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+          child: Row(
+            children: [
+              Icon(icon, color: MusicColors.ink, size: 20),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontFamily: 'Poppins',
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: MusicColors.ink,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _PinnedHeader extends SliverPersistentHeaderDelegate {
   _PinnedHeader({required this.height, required this.child});
 

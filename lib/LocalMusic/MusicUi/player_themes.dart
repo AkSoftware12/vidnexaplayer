@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
@@ -12,8 +11,12 @@ import '../../NotifyListeners/LanguageProvider/language_provider.dart';
 import '../../NotifyListeners/LanguageProvider/music_strings.dart';
 import '../../Utils/app_palette.dart';
 import '../../ads/rewarded_unlock.dart';
-import '../../ads/rewarded_unlock_prompt.dart';
+import '../../features/themes/app_theme.dart';
+import '../../features/themes/app_theme_controller.dart';
+import '../../features/themes/theme_unlock_sheet.dart';
 import '../AUDIOCONTROLLER/global_audio_controller.dart';
+import '../../features/themes/theme_strings.dart';
+import '../../features/themes/themes_entry.dart';
 import 'player_heroes.dart';
 
 /// Every colour a music screen paints with. The full player reads it through
@@ -88,8 +91,11 @@ class MusicPalette {
   SystemUiOverlayStyle get overlay =>
       dark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark;
 
-  /// The app's own music look, following light / dark mode.
+  /// The app's own music look, following light / dark mode — and, while one
+  /// of the new app themes is on, that theme's colours.
   static MusicPalette get standard {
+    final app = AppThemeController.instance.effectiveSpecial;
+    if (app != null) return MusicPalette.fromAppTheme(app);
     final d = AppPalette.isDark;
     return MusicPalette(
       dark: d,
@@ -118,6 +124,36 @@ class MusicPalette {
       arm: const Color(0xFF3A2A6B),
     );
   }
+
+  /// The music look in a new app theme's colours (Library and Candy).
+  factory MusicPalette.fromAppTheme(AppTheme t) => MusicPalette(
+        dark: t.isDark,
+        background: t.surface,
+        card: t.card,
+        ink: t.text,
+        muted: t.textSecondary,
+        border: t.cardBorder,
+        track: t.divider,
+        softTint: t.raised,
+        glows: [
+          t.accent.withValues(alpha: 0.22),
+          t.homeButton.withValues(alpha: 0.14),
+          t.accent.withValues(alpha: 0.12),
+        ],
+        accent: t.accent,
+        accent2: Color.lerp(t.accent, t.backgroundEnd, 0.35)!,
+        seek: [
+          Color.lerp(t.accent, t.text, 0.3)!,
+          t.accent,
+          Color.lerp(t.accent, t.backgroundEnd, 0.3)!,
+        ],
+        label: [
+          t.accent,
+          Color.lerp(t.accent, t.text, 0.4)!,
+          Color.lerp(t.accent, t.backgroundEnd, 0.4)!,
+        ],
+        arm: t.textSecondary,
+      );
 
   /// The nearest [MusicPaletteScope]'s palette, or [standard].
   static MusicPalette of(BuildContext context) =>
@@ -148,11 +184,23 @@ class PlayerTheme {
     required this.free,
     required this.build,
     required this.layout,
+    this.premiumOnly = false,
+    this.isNew = false,
+    this.effect = ThemeEffect.none,
   });
 
   final String id;
   final String nameKey;
   final bool free;
+
+  /// Only with Premium (no ad unlock).
+  final bool premiumOnly;
+
+  /// Shows a "NEW" badge (the 8 themes added with the Themes feature).
+  final bool isNew;
+
+  /// Background animation in the full player.
+  final ThemeEffect effect;
   final MusicPalette Function() build;
 
   /// The player's look in this theme, beyond its colours.
@@ -164,6 +212,13 @@ class PlayerTheme {
 
 class PlayerThemes {
   PlayerThemes._();
+
+  /// Owner decision. The design canvas shows Gold as Premium and Rain Window
+  /// as "AD · 24 घंटे". Gold can be unlocked with an ad today and no existing
+  /// free feature may become Premium, so by default Gold stays ad-unlockable
+  /// and the 8 new themes are Premium (2 free + 4 by ad + 8 Premium = 14).
+  /// Set to true to follow the canvas instead.
+  static const bool canvasGoldPremium = false;
 
   static final List<PlayerTheme> all = [
     PlayerTheme(
@@ -282,6 +337,7 @@ class PlayerThemes {
       layout: PlayerLayout.cd,
       nameKey: 'music_theme_gold',
       free: false,
+      premiumOnly: canvasGoldPremium,
       build: () => MusicPalette(
         dark: true,
         background: const Color(0xFF0E0C08),
@@ -303,7 +359,245 @@ class PlayerThemes {
         arm: const Color(0xFFE6D3A3),
       ),
     ),
+
+    // ── 8 new themes (NEW badge) ──
+    PlayerTheme(
+      id: 'rain_window',
+      layout: PlayerLayout.cover,
+      nameKey: 'music_theme_rain_window',
+      free: false,
+      premiumOnly: !canvasGoldPremium,
+      isNew: true,
+      effect: ThemeEffect.rain,
+      build: () => MusicPalette(
+        dark: true,
+        background: const Color(0xFF0B1220),
+        card: const Color(0xFF162033),
+        ink: const Color(0xFFF0F9FF),
+        muted: const Color(0xFF9FB3C8),
+        border: const Color(0xFF23324A),
+        track: const Color(0xFF23324A),
+        softTint: const Color(0xFF1C2A40),
+        glows: [
+          const Color(0xFF7DD3FC).withValues(alpha: 0.22),
+          const Color(0xFF60A5FA).withValues(alpha: 0.16),
+          const Color(0xFF94A3B8).withValues(alpha: 0.14),
+        ],
+        accent: const Color(0xFF7DD3FC),
+        accent2: const Color(0xFF3B82F6),
+        seek: const [Color(0xFF93C5FD), Color(0xFF7DD3FC), Color(0xFF38BDF8)],
+        label: const [Color(0xFFBAE6FD), Color(0xFF7DD3FC), Color(0xFF3B82F6)],
+        arm: const Color(0xFFCBD5E1),
+      ),
+    ),
+    PlayerTheme(
+      id: 'bhakti',
+      layout: PlayerLayout.ring,
+      nameKey: 'music_theme_bhakti',
+      free: false,
+      premiumOnly: true,
+      isNew: true,
+      effect: ThemeEffect.diya,
+      build: () => MusicPalette(
+        dark: true,
+        background: const Color(0xFF1C0A03),
+        card: const Color(0xFF2A1206),
+        ink: const Color(0xFFFFF7ED),
+        muted: const Color(0xFFE3C4A4),
+        border: const Color(0xFF3D1F0C),
+        track: const Color(0xFF3D1F0C),
+        softTint: const Color(0xFF33170A),
+        glows: [
+          const Color(0xFFF97316).withValues(alpha: 0.30),
+          const Color(0xFFFBBF24).withValues(alpha: 0.22),
+          const Color(0xFFDC2626).withValues(alpha: 0.14),
+        ],
+        accent: const Color(0xFFF59E0B),
+        accent2: const Color(0xFFEA580C),
+        seek: const [Color(0xFFFDE68A), Color(0xFFF59E0B), Color(0xFFEA580C)],
+        label: const [Color(0xFFFDE68A), Color(0xFFF59E0B), Color(0xFFB45309)],
+        arm: const Color(0xFFFDE68A),
+      ),
+    ),
+    PlayerTheme(
+      id: 'neon_club',
+      layout: PlayerLayout.vinyl,
+      nameKey: 'music_theme_neon_club',
+      free: false,
+      premiumOnly: true,
+      isNew: true,
+      effect: ThemeEffect.vinyl,
+      build: () => MusicPalette(
+        dark: true,
+        background: const Color(0xFF07040F),
+        card: const Color(0xFF140A24),
+        ink: const Color(0xFFFDF2FF),
+        muted: const Color(0xFFC9A8D6),
+        border: const Color(0xFF2A1640),
+        track: const Color(0xFF2A1640),
+        softTint: const Color(0xFF1E1033),
+        glows: [
+          const Color(0xFFFF2DAA).withValues(alpha: 0.30),
+          const Color(0xFF8B5CF6).withValues(alpha: 0.26),
+          const Color(0xFF22D3EE).withValues(alpha: 0.16),
+        ],
+        accent: const Color(0xFFFF2DAA),
+        accent2: const Color(0xFF8B5CF6),
+        seek: const [Color(0xFF22D3EE), Color(0xFF8B5CF6), Color(0xFFFF2DAA)],
+        label: const [Color(0xFFFF2DAA), Color(0xFFC026D3), Color(0xFF7C3AED)],
+        arm: const Color(0xFFE9D5FF),
+      ),
+    ),
+    PlayerTheme(
+      id: 'aurora',
+      layout: PlayerLayout.cover,
+      nameKey: 'music_theme_aurora',
+      free: false,
+      premiumOnly: true,
+      isNew: true,
+      effect: ThemeEffect.galaxy,
+      build: () => MusicPalette(
+        dark: true,
+        background: const Color(0xFF061A22),
+        card: const Color(0xFF0E2A33),
+        ink: const Color(0xFFECFDF5),
+        muted: const Color(0xFFA7D7C5),
+        border: const Color(0xFF1A3D47),
+        track: const Color(0xFF1A3D47),
+        softTint: const Color(0xFF133540),
+        glows: [
+          const Color(0xFF34D399).withValues(alpha: 0.26),
+          const Color(0xFF818CF8).withValues(alpha: 0.22),
+          const Color(0xFF22D3EE).withValues(alpha: 0.16),
+        ],
+        accent: const Color(0xFF34D399),
+        accent2: const Color(0xFF6366F1),
+        seek: const [Color(0xFF6EE7B7), Color(0xFF34D399), Color(0xFF818CF8)],
+        label: const [Color(0xFF6EE7B7), Color(0xFF22D3EE), Color(0xFF6366F1)],
+        arm: const Color(0xFFC7F9E5),
+      ),
+    ),
+    PlayerTheme(
+      id: 'cassette',
+      layout: PlayerLayout.cassette,
+      nameKey: 'music_theme_cassette',
+      free: false,
+      premiumOnly: true,
+      isNew: true,
+      build: () => MusicPalette(
+        dark: false,
+        background: const Color(0xFFFFF4E6),
+        card: Colors.white,
+        ink: const Color(0xFF2B1A0E),
+        muted: const Color(0xFF8A6A55),
+        border: const Color(0xFFF3DCC4),
+        track: const Color(0xFFF1DECB),
+        softTint: const Color(0xFFFFEAD2),
+        glows: [
+          const Color(0xFFFB923C).withValues(alpha: 0.26),
+          const Color(0xFFF59E0B).withValues(alpha: 0.18),
+          const Color(0xFFEF4444).withValues(alpha: 0.14),
+        ],
+        accent: const Color(0xFFEA580C),
+        accent2: const Color(0xFFC2410C),
+        seek: const [Color(0xFFFBBF24), Color(0xFFF97316), Color(0xFFEA580C)],
+        label: const [Color(0xFF1F2937), Color(0xFF374151), Color(0xFFF97316)],
+        arm: const Color(0xFF4A2A14),
+      ),
+    ),
+    PlayerTheme(
+      id: 'concert',
+      layout: PlayerLayout.cd,
+      nameKey: 'music_theme_concert',
+      free: false,
+      premiumOnly: true,
+      isNew: true,
+      effect: ThemeEffect.floodlights,
+      build: () => MusicPalette(
+        dark: true,
+        background: const Color(0xFF0A0605),
+        card: const Color(0xFF1A100C),
+        ink: const Color(0xFFFFF7ED),
+        muted: const Color(0xFFD6B8A6),
+        border: const Color(0xFF33201A),
+        track: const Color(0xFF33201A),
+        softTint: const Color(0xFF26170F),
+        glows: [
+          const Color(0xFFF97316).withValues(alpha: 0.32),
+          const Color(0xFFEF4444).withValues(alpha: 0.22),
+          const Color(0xFFFACC15).withValues(alpha: 0.16),
+        ],
+        accent: const Color(0xFFF97316),
+        accent2: const Color(0xFFDC2626),
+        seek: const [Color(0xFFFACC15), Color(0xFFF97316), Color(0xFFDC2626)],
+        label: const [Color(0xFFFDE047), Color(0xFFF97316), Color(0xFFB91C1C)],
+        arm: const Color(0xFFFED7AA),
+      ),
+    ),
+    PlayerTheme(
+      id: 'lofi',
+      layout: PlayerLayout.vinyl,
+      nameKey: 'music_theme_lofi',
+      free: false,
+      premiumOnly: true,
+      isNew: true,
+      build: () => MusicPalette(
+        dark: true,
+        background: const Color(0xFF1B1730),
+        card: const Color(0xFF26213F),
+        ink: const Color(0xFFF5F3FF),
+        muted: const Color(0xFFB9B2D9),
+        border: const Color(0xFF352F55),
+        track: const Color(0xFF352F55),
+        softTint: const Color(0xFF2E284A),
+        glows: [
+          const Color(0xFFC084FC).withValues(alpha: 0.24),
+          const Color(0xFFF9A8D4).withValues(alpha: 0.18),
+          const Color(0xFF60A5FA).withValues(alpha: 0.14),
+        ],
+        accent: const Color(0xFFF9A8D4),
+        accent2: const Color(0xFFC084FC),
+        seek: const [Color(0xFF93C5FD), Color(0xFFC084FC), Color(0xFFF9A8D4)],
+        label: const [Color(0xFFF9A8D4), Color(0xFFE879F9), Color(0xFFA78BFA)],
+        arm: const Color(0xFFDDD6FE),
+      ),
+    ),
+    PlayerTheme(
+      id: 'galaxy',
+      layout: PlayerLayout.ring,
+      nameKey: 'music_theme_galaxy',
+      free: false,
+      premiumOnly: true,
+      isNew: true,
+      effect: ThemeEffect.galaxy,
+      build: () => MusicPalette(
+        dark: true,
+        background: const Color(0xFF05040F),
+        card: const Color(0xFF121031),
+        ink: const Color(0xFFEEF2FF),
+        muted: const Color(0xFFA5ACD6),
+        border: const Color(0xFF24215A),
+        track: const Color(0xFF24215A),
+        softTint: const Color(0xFF1A1844),
+        glows: [
+          const Color(0xFF6366F1).withValues(alpha: 0.30),
+          const Color(0xFFA855F7).withValues(alpha: 0.22),
+          const Color(0xFF38BDF8).withValues(alpha: 0.14),
+        ],
+        accent: const Color(0xFFA5B4FC),
+        accent2: const Color(0xFF6366F1),
+        seek: const [Color(0xFF38BDF8), Color(0xFF818CF8), Color(0xFFC084FC)],
+        label: const [Color(0xFFE0E7FF), Color(0xFFA5B4FC), Color(0xFF6366F1)],
+        arm: const Color(0xFFC7D2FE),
+      ),
+    ),
   ];
+
+  /// Display name: the old themes' names live in MusicStrings, the new ones
+  /// in ThemeStrings.
+  static String nameOf(String lang, PlayerTheme t) => ThemeStrings.has(t.nameKey)
+      ? ThemeStrings.t(lang, t.nameKey)
+      : MusicStrings.t(lang, t.nameKey);
 
   static PlayerTheme byId(String? id) =>
       all.firstWhere((t) => t.id == id, orElse: () => all.first);
@@ -337,7 +631,7 @@ class PlayerThemeStore {
 
   Timer? _expiry;
 
-  /// An ad unlocks a theme for [RewardedUnlock.window] (30 minutes). Falls
+  /// An ad unlocks a theme for [RewardedUnlock.themeWindow] (24 hours). Falls
   /// back to the first free theme once the selected one's window has ended,
   /// and arms a timer so that also happens while the player is open.
   Future<void> enforce() async {
@@ -358,6 +652,7 @@ class PlayerThemeStore {
   /// premium users.
   Future<bool> isAvailable(PlayerTheme theme) async {
     if (theme.free || BillingService.instance.isPremium) return true;
+    if (theme.premiumOnly) return false;
     return RewardedUnlock.instance.isUnlocked(theme.unlockKey);
   }
 }
@@ -385,19 +680,21 @@ Future<void> showPlayerThemeSheet(BuildContext context) async {
     final player = GlobalAudioController().player;
     final wasPlaying = player.playing;
 
-    final ok = await ensureRewardedUnlock(
+    // Same Free / Ad 24 h / Premium sheet as the app themes.
+    final palette = picked.build();
+    final result = await showThemeUnlockSheet(
       context,
-      feature: picked.unlockKey,
-      titleKey: 'rewarded_theme_title',
-      bodyKey: 'rewarded_theme_body',
-      preview: SizedBox(
-        height: 150,
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(14),
-          child: _ThemePreview(palette: picked.build(), layout: picked.layout),
-        ),
+      name: PlayerThemes.nameOf(
+        context.read<LocaleProvider>().locale.languageCode,
+        picked,
       ),
+      swatch: [palette.background, palette.accent],
+      unlockKey: picked.unlockKey,
+      adAllowed: !picked.premiumOnly,
+      canPreview: false,
     );
+    final ok = result == ThemeUnlockResult.unlocked ||
+        result == ThemeUnlockResult.premium;
 
     if (wasPlaying && !player.playing) GlobalAudioController().play();
     if (!ok) return;
@@ -460,6 +757,9 @@ class _ThemeSheetState extends State<_ThemeSheet> {
       top: false,
       child: Container(
         margin: const EdgeInsets.all(12),
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.of(context).size.height * 0.88,
+        ),
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
         decoration: BoxDecoration(
           color: base.card,
@@ -486,31 +786,64 @@ class _ThemeSheetState extends State<_ThemeSheet> {
                 fontWeight: FontWeight.w800,
               ),
             ),
+            Text(
+              ThemeStrings.t(lang, 'tm_music_free_note'),
+              style: TextStyle(
+                fontFamily: 'Poppins',
+                color: base.muted,
+                fontSize: 11.5,
+              ),
+            ),
             const SizedBox(height: 14),
-            ValueListenableBuilder<String>(
-              valueListenable: store.selected,
-              builder: (context, selected, _) => GridView.count(
-                crossAxisCount: 3,
-                shrinkWrap: true,
-                physics: const NeverScrollableScrollPhysics(),
-                mainAxisSpacing: 12,
-                crossAxisSpacing: 12,
-                childAspectRatio: 0.72,
-                children: [
-                  for (final t in PlayerThemes.all)
-                    _ThemeTile(
-                      name: MusicStrings.t(lang, t.nameKey),
-                      palette: t.build(),
-                      layout: t.layout,
-                      selected: t.id == selected,
-                      // Unknown until checked: show as free/locked by type.
-                      unlocked: _available[t.id] ?? t.free,
-                      minutesLeft: _minutesLeft[t.id],
-                      free: t.free,
-                      freeLabel: MusicStrings.t(lang, 'music_theme_free'),
-                      onTap: () => _pick(t),
-                    ),
-                ],
+            // 14 themes no longer fit on one screen: the grid scrolls.
+            Flexible(
+              child: ValueListenableBuilder<String>(
+                valueListenable: store.selected,
+                builder: (context, selected, _) => GridView.count(
+                  crossAxisCount: 3,
+                  shrinkWrap: true,
+                  mainAxisSpacing: 12,
+                  crossAxisSpacing: 12,
+                  childAspectRatio: 0.72,
+                  children: [
+                    for (final t in PlayerThemes.all)
+                      _ThemeTile(
+                        name: PlayerThemes.nameOf(lang, t),
+                        palette: t.build(),
+                        layout: t.layout,
+                        selected: t.id == selected,
+                        // Unknown until checked: show as free/locked by type.
+                        unlocked: _available[t.id] ?? t.free,
+                        minutesLeft: _minutesLeft[t.id],
+                        free: t.free,
+                        freeLabel: MusicStrings.t(lang, 'music_theme_free'),
+                        premiumOnly: t.premiumOnly,
+                        isNew: t.isNew,
+                        adLabel: ThemeStrings.t(lang, 'tm_badge_ad'),
+                        premiumLabel: ThemeStrings.t(lang, 'tm_badge_premium'),
+                        newLabel: ThemeStrings.t(lang, 'tm_new'),
+                        onTap: () => _pick(t),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+            // The app's own theme is chosen separately, on the Themes screen.
+            const SizedBox(height: 4),
+            TextButton.icon(
+              onPressed: () {
+                Navigator.pop(context);
+                openThemesPage(context);
+              },
+              icon: Icon(Icons.palette_outlined, size: 18, color: base.accent),
+              label: Text(
+                ThemeStrings.t(lang, 'tm_music_link'),
+                style: TextStyle(
+                  fontFamily: 'Poppins',
+                  color: base.accent,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                ),
               ),
             ),
           ],
@@ -530,6 +863,11 @@ class _ThemeTile extends StatelessWidget {
     this.minutesLeft,
     required this.free,
     required this.freeLabel,
+    required this.premiumOnly,
+    required this.isNew,
+    required this.adLabel,
+    required this.premiumLabel,
+    required this.newLabel,
     required this.onTap,
   });
 
@@ -538,6 +876,11 @@ class _ThemeTile extends StatelessWidget {
   final PlayerLayout layout;
   final bool selected;
   final bool unlocked;
+  final bool premiumOnly;
+  final bool isNew;
+  final String adLabel;
+  final String premiumLabel;
+  final String newLabel;
 
   /// Time left on an ad unlock; null for free or locked themes.
   final int? minutesLeft;
@@ -573,6 +916,12 @@ class _ThemeTile extends StatelessWidget {
                   ),
                 ),
                 Positioned(top: 8, right: 8, child: _badge()),
+                if (isNew)
+                  Positioned(
+                    top: 8,
+                    left: 8,
+                    child: _pill(newLabel, const Color(0xFFE11D48), Colors.white),
+                  ),
                 if (minutesLeft != null)
                   Positioned(
                     left: 8,
@@ -596,7 +945,9 @@ class _ThemeTile extends StatelessWidget {
                           ),
                           const SizedBox(width: 3),
                           Text(
-                            '${minutesLeft}m',
+                            minutesLeft! >= 60
+                                ? '${minutesLeft! ~/ 60}h'
+                                : '${minutesLeft}m',
                             style: const TextStyle(
                               fontFamily: 'Poppins',
                               color: Colors.white,
@@ -641,21 +992,10 @@ class _ThemeTile extends StatelessWidget {
       );
     }
     if (!unlocked) {
-      return Container(
-        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
-        decoration: BoxDecoration(
-          color: Colors.black.withValues(alpha: 0.6),
-          borderRadius: BorderRadius.circular(999),
-        ),
-        child: const Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(Icons.lock_rounded, color: Colors.white, size: 11),
-            SizedBox(width: 3),
-            Icon(Icons.smart_display_rounded, color: Colors.white, size: 12),
-          ],
-        ),
-      );
+      // "PREMIUM" or "AD · 24 घंटे", as on the design canvas.
+      return premiumOnly
+          ? _pill(premiumLabel, const Color(0xFFF2C46B), const Color(0xFF2A1D04))
+          : _pill(adLabel, const Color(0xFF0369A1), Colors.white);
     }
     if (free) {
       return Container(
@@ -678,6 +1018,24 @@ class _ThemeTile extends StatelessWidget {
     return const SizedBox.shrink();
   }
 }
+
+Widget _pill(String text, Color bg, Color fg) => Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Text(
+        text,
+        textScaler: TextScaler.noScaling,
+        style: TextStyle(
+          fontFamily: 'Poppins',
+          color: fg,
+          fontSize: 8.5,
+          fontWeight: FontWeight.w800,
+        ),
+      ),
+    );
 
 /// A miniature of the player in [palette]: glows, record, seek bar, play.
 class _ThemePreview extends StatelessWidget {

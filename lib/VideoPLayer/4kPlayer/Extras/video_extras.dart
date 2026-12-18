@@ -324,6 +324,10 @@ class VideoExtras extends ChangeNotifier {
 
   static const Set<String> subtitleExtensions = {'srt', 'ass', 'ssa', 'vtt', 'sub'};
 
+  /// Path of the subtitle file loaded last through the picker (Learning
+  /// Mode reads every line from it).
+  String? lastSubtitleFile;
+
   /// Lets the user pick a subtitle file and loads it. Returns the
   /// strings-key of the result message, or null when the picker was closed.
   Future<String?> loadSubtitleFile() async {
@@ -337,6 +341,7 @@ class VideoExtras extends ChangeNotifier {
     if (!subtitleExtensions.contains(ext)) return 'x_sub_bad_file';
     final name = path.split(RegExp(r'[\\/]')).last;
     await selectSubtitle(SubtitleTrack.uri(Uri.file(path).toString(), title: name));
+    lastSubtitleFile = path;
     return 'x_sub_loaded';
   }
 

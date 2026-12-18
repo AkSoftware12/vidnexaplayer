@@ -17,7 +17,7 @@ import io.flutter.plugin.common.EventChannel
  * the audio framework, so no BLUETOOTH_CONNECT permission is needed.
  */
 class AudioRoutePlugin(context: Context, messenger: BinaryMessenger) : EventChannel.StreamHandler {
-    private val audio = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    private val audio = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
     private val main = Handler(Looper.getMainLooper())
     private var sink: EventChannel.EventSink? = null
     private var channel: EventChannel? = EventChannel(messenger, "com.vidnexa.videoplayer/audio_route").apply {
@@ -32,7 +32,7 @@ class AudioRoutePlugin(context: Context, messenger: BinaryMessenger) : EventChan
     override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
         sink = events
         try {
-            audio.registerAudioDeviceCallback(callback, main)
+            audio?.registerAudioDeviceCallback(callback, main)
         } catch (_: Throwable) {
         }
         push()
@@ -40,7 +40,7 @@ class AudioRoutePlugin(context: Context, messenger: BinaryMessenger) : EventChan
 
     override fun onCancel(arguments: Any?) {
         try {
-            audio.unregisterAudioDeviceCallback(callback)
+            audio?.unregisterAudioDeviceCallback(callback)
         } catch (_: Throwable) {
         }
         sink = null
@@ -54,7 +54,7 @@ class AudioRoutePlugin(context: Context, messenger: BinaryMessenger) : EventChan
     /** Bluetooth > USB > wired > speaker, as several can be listed at once. */
     private fun current(): Map<String, String> {
         val devices = try {
-            audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+            audio?.getDevices(AudioManager.GET_DEVICES_OUTPUTS) ?: emptyArray()
         } catch (_: Throwable) {
             emptyArray()
         }

@@ -19,6 +19,7 @@ import 'view_ad_pools.dart';
 export 'package:google_mobile_ads/google_mobile_ads.dart' show TemplateType;
 
 export 'ad_config.dart';
+export 'ad_stats.dart';
 export 'ad_widgets.dart';
 export 'fullscreen_ads.dart';
 export 'view_ad_pools.dart';
@@ -99,6 +100,9 @@ class AdsManager {
     // nahi: wo unlock prompt khulne par load hota hai.
     if (!_appOpenDeferred) await AppOpenManager.instance.start();
     await InterstitialManager.instance.start();
+    // Launched by "Open with" to play a video: backing out of it is the
+    // first ad moment, regardless of the action count.
+    if (_appOpenDeferred) InterstitialManager.instance.expectBreak();
     // Every native slot in this app uses the small template.
     ViewAdPools.fillAll(nativeTypes: const [TemplateType.small]);
 

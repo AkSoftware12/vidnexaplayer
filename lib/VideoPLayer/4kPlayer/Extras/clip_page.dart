@@ -12,6 +12,7 @@ import 'package:share_plus/share_plus.dart';
 import 'package:videoplayer/ads/ads_manager.dart';
 
 import '../../safe_player_dispose.dart';
+import '../../live_video_players.dart';
 import 'media_tools.dart';
 import 'video_extras.dart' show VideoT;
 import 'vx_ui.dart';
@@ -60,7 +61,7 @@ class ClipPage extends StatefulWidget {
 }
 
 class _ClipPageState extends State<ClipPage> {
-  late final Player _player = Player();
+  late final Player _player = LiveVideoPlayers.track(Player());
   late final VideoController _controller = VideoController(_player);
   StreamSubscription<Duration>? _posSub;
 

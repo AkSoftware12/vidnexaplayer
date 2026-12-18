@@ -1,3 +1,4 @@
+import 'package:videoplayer/Utils/pm_filter.dart';
 import 'dart:async';
 
 import 'package:docman/docman.dart';
@@ -1649,7 +1650,14 @@ class _VaultMediaPickerState extends State<_VaultMediaPicker> {
       }
       return;
     }
-    final paths = await PhotoManager.getAssetPathList(type: RequestType.common);
+    final List<AssetPathEntity> paths;
+    try {
+      paths = await PhotoManager.getAssetPathList(type: RequestType.common, filterOption: await PmFilter.option());
+    } catch (e) {
+      debugPrint('Vault picker albums failed: $e');
+      if (mounted) setState(() => _loading = false);
+      return;
+    }
     _albums = paths;
     if (paths.isNotEmpty) await _openAlbum(paths.first);
     if (mounted) setState(() => _loading = false);
@@ -1680,7 +1688,17 @@ class _VaultMediaPickerState extends State<_VaultMediaPicker> {
     if (album == null || _loadingMore || _end) return;
     final gen = _generation;
     _loadingMore = true;
-    final batch = await album.getAssetListPaged(page: _page, size: _pageSize);
+    final List<AssetEntity> batch;
+    try {
+      batch = await album.getAssetListPaged(page: _page, size: _pageSize);
+    } catch (e) {
+      // A failed MediaStore read: show what loaded so far, don't crash.
+      debugPrint('Vault picker page failed: $e');
+      _loadingMore = false;
+      _end = true;
+      if (mounted) setState(() {});
+      return;
+    }
     if (gen != _generation) return;
     _page++;
     _end = batch.length < _pageSize;

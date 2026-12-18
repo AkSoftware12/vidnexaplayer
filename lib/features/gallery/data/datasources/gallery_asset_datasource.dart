@@ -15,9 +15,8 @@ import '../../domain/entities/photo_entity.dart';
 /// Every read the gallery module makes against `photo_manager` goes through
 /// here.
 ///
-/// `photo_manager`'s platform channels only work on the root isolate — the
-/// same constraint `features/voice_search`'s `PhotoManagerScanner` documents —
-/// so this always runs on the main isolate. It stays cheap by never decoding a
+/// `photo_manager`'s platform channels only work on the root isolate, so
+/// this always runs on the main isolate. It stays cheap by never decoding a
 /// full-size image: paging returns metadata only, and tiles ask for
 /// thumbnails that are served from a bounded LRU.
 ///

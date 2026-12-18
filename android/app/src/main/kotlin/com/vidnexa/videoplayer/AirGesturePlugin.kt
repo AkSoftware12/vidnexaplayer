@@ -36,9 +36,23 @@ class AirGesturePlugin(
         private const val FLIP_HOLD_MS = 500L
     }
 
-    private val sensors = context.getSystemService(Context.SENSOR_SERVICE) as SensorManager
-    private val proximity: Sensor? = sensors.getDefaultSensor(Sensor.TYPE_PROXIMITY)
-    private val accelerometer: Sensor? = sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+    // Null on some Android TV boxes, which have no sensor service at all;
+    // then Air Gesture simply reports no sensors instead of killing startup.
+    private val sensors: SensorManager? = try {
+        context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
+    } catch (_: Throwable) {
+        null
+    }
+    private val proximity: Sensor? = try {
+        sensors?.getDefaultSensor(Sensor.TYPE_PROXIMITY)
+    } catch (_: Throwable) {
+        null
+    }
+    private val accelerometer: Sensor? = try {
+        sensors?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+    } catch (_: Throwable) {
+        null
+    }
 
     private var sink: EventChannel.EventSink? = null
     private var lastNear: Boolean? = null
@@ -79,11 +93,11 @@ class AirGesturePlugin(
             last = null
             peak = 0f
             sentAt = SystemClock.elapsedRealtime()
-            accelerometer?.let { sensors.registerListener(this, it, SensorManager.SENSOR_DELAY_NORMAL) }
+            accelerometer?.let { sensors?.registerListener(this, it, SensorManager.SENSOR_DELAY_NORMAL) }
         }
 
         override fun onCancel(arguments: Any?) {
-            sensors.unregisterListener(this)
+            sensors?.unregisterListener(this)
             out = null
         }
 
@@ -118,12 +132,12 @@ class AirGesturePlugin(
         lastNear = null
         faceDown = false
         faceDownSince = 0L
-        proximity?.let { sensors.registerListener(this, it, SensorManager.SENSOR_DELAY_UI) }
-        accelerometer?.let { sensors.registerListener(this, it, SensorManager.SENSOR_DELAY_UI) }
+        proximity?.let { sensors?.registerListener(this, it, SensorManager.SENSOR_DELAY_UI) }
+        accelerometer?.let { sensors?.registerListener(this, it, SensorManager.SENSOR_DELAY_UI) }
     }
 
     override fun onCancel(arguments: Any?) {
-        sensors.unregisterListener(this)
+        sensors?.unregisterListener(this)
         sink = null
     }
 
@@ -165,8 +179,8 @@ class AirGesturePlugin(
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
 
     fun dispose() {
-        sensors.unregisterListener(this)
-        sensors.unregisterListener(motion)
+        sensors?.unregisterListener(this)
+        sensors?.unregisterListener(motion)
         motionEvents?.setStreamHandler(null)
         motionEvents = null
         sink = null

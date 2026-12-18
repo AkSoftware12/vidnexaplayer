@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:media_kit/media_kit.dart';
 
+import 'live_video_players.dart';
+
 /// How long to keep a detached [Player] alive before releasing it.
 ///
 /// Sized for media_kit's `widListener`, which is what this whole file exists
@@ -50,6 +52,9 @@ const Duration _kDisposeGrace = Duration(seconds: 1);
 ///
 /// Safe to call on an already-disposed player: both steps swallow their errors.
 void disposePlayerSafely(Player player) {
+  // Lets EngineRelease tell "closed a second ago" apart from "on screen".
+  LiveVideoPlayers.markReleasing(player);
+
   // Immediate, so closing the video stops the sound now. Without this the
   // grace period below would be audible.
   try {

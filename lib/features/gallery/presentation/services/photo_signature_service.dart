@@ -12,8 +12,7 @@ import '../../domain/entities/signature_progress.dart';
 /// App-level singleton that keeps `photo_signature` in step with the device's
 /// photos.
 ///
-/// Mirrors `VideoIndexService`'s role for voice search — fire-and-forget, never
-/// throws, safe to call from `initState` — but exposes progress, because a
+/// Fire-and-forget, never throws, safe to call from `initState` — but exposes progress, because a
 /// first pass over a large library takes long enough that the duplicate finder
 /// and junk cleaner need to show what is happening rather than a bare spinner.
 ///

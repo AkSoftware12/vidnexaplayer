@@ -1,23 +1,23 @@
-import '../../../voice_search/domain/parser/voice_command_parser.dart';
+import '../search_parser/search_text_parser.dart';
 import '../entities/gallery_query.dart';
 
 /// Turns typed or spoken text into a [GalleryQuery].
 ///
 /// Photo-only facets — colour, orientation, source, brightness — are matched
 /// and **removed** here first; whatever is left goes to
-/// `VoiceCommandParser`, which already understands dates, folders, sizes and
+/// `SearchTextParser`, which already understands dates, folders, sizes and
 /// extensions in English, Hindi and Hinglish and is reused wholesale rather
 /// than reimplemented.
 ///
-/// Stripping before delegating matters: `VoiceCommandParser` ends its pipeline
+/// Stripping before delegating matters: `SearchTextParser` ends its pipeline
 /// with a text extractor that claims every unrecognised token as a filename
 /// search. Leave "red" in the string and a colour query turns into a hunt for
 /// files named "red", which matches nothing and looks broken.
 class GalleryQueryParser {
   GalleryQueryParser({DateTime Function()? now})
-      : _base = VoiceCommandParser(now: now);
+      : _base = SearchTextParser(now: now);
 
-  final VoiceCommandParser _base;
+  final SearchTextParser _base;
 
   /// Keyword → facet, in English and Hindi/Hinglish.
   ///
@@ -130,7 +130,7 @@ class GalleryQueryParser {
     final base = _base.parse(remaining);
 
     return GalleryQuery(
-      // `VoiceCommandParser` returns an empty string rather than null when its
+      // `SearchTextParser` returns an empty string rather than null when its
       // text extractor found nothing left to claim.
       text: (base.text?.trim().isEmpty ?? true) ? null : base.text!.trim(),
       folder: base.folder,

@@ -20,8 +20,7 @@ import 'package:path/path.dart' as p;
 ///   download from the start.
 /// * **Bound to the Wi-Fi address only**, never to mobile data.
 ///
-/// `dart:io` rather than `shelf` (used by wireless transfer): shelf has no
-/// Range support, and this needs nothing else.
+// Plain `dart:io`: the server needs Range support and nothing else.
 class CastMediaServer {
   CastMediaServer._();
 

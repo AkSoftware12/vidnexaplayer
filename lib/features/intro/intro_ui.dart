@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart';
 
 import '../../VideoPLayer/4kPlayer/Extras/vx_ui.dart';
+import '../tv/tv_mode.dart';
 import 'intro_match.dart';
 import 'intro_service.dart';
 
@@ -108,12 +109,20 @@ class _SkipIntroLayerState extends State<SkipIntroLayer> {
       _skip(auto: true);
       return;
     }
-    _show();
+    _show(focus: true);
   }
 
-  void _show() {
+  /// TV: the button takes focus when the intro starts, so one OK skips.
+  final FocusNode _button = FocusNode(debugLabel: 'skipIntro');
+
+  void _show({bool focus = false}) {
     _hide?.cancel();
     if (mounted) setState(() => _shown = true);
+    if (focus && TvMode.isTv) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _shown) _button.requestFocus();
+      });
+    }
     _hide = Timer(const Duration(seconds: 10), () {
       if (mounted) setState(() => _shown = false);
     });
@@ -143,6 +152,7 @@ class _SkipIntroLayerState extends State<SkipIntroLayer> {
     IntroService.instance.revision.removeListener(_refresh);
     _pos?.cancel();
     _hide?.cancel();
+    _button.dispose();
     super.dispose();
   }
 
@@ -154,6 +164,7 @@ class _SkipIntroLayerState extends State<SkipIntroLayer> {
       child: Padding(
       padding: const EdgeInsets.only(right: 20, bottom: 96),
       child: FilledButton.icon(
+        focusNode: _button,
         onPressed: _skip,
         style: FilledButton.styleFrom(
           backgroundColor: Colors.white,

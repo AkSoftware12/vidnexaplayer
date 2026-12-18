@@ -41,6 +41,13 @@ import 'Billing/billing_service.dart';
 import 'package:videoplayer/ads/ads_manager.dart';
 import 'app_globals.dart';
 import 'features/equalizer/audio_effects_service.dart';
+import 'features/air_gesture/air_gesture_service.dart';
+import 'features/audio_lang/audio_language.dart';
+import 'features/tv/tv_focus_ring.dart';
+import 'features/tv/tv_mode.dart';
+import 'package:path/path.dart' as p;
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sqflite/sqflite.dart';
 
 /// App-wide Analytics handle. Screens import this from main.dart to log their
 /// own events, e.g. `analytics.logEvent(name: 'video_played', ...)`.
@@ -241,6 +248,10 @@ Future<void> _initCritical(
 void _lockPortraitOnceVisible() {
   void lock() => unawaited(
     _guard('orientation', () async {
+      // A TV screen is fixed landscape: forcing portrait there makes some
+      // boxes letterbox or rotate the whole app.
+      await TvMode.init();
+      if (TvMode.isTv) return;
       await SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
     }),
   );
@@ -259,7 +270,33 @@ void _lockPortraitOnceVisible() {
 }
 
 /// Runs after the first frame. Nothing here blocks the UI.
+/// One-time cleanup of data left by removed features on phones that ran an
+/// older version: Voice Search's SQLite video index and last-scan setting,
+/// and Wireless Transfer's chosen folder. Each step only runs where its
+/// setting is still present, so normally this is one preferences read.
+Future<void> _removeOldFeatureData() async {
+  const lastScanKey = 'voice_search_last_full_scan_epoch_ms';
+  const transferFolderKey = 'file_browser_folders_tree_uri';
+  try {
+    final prefs = await SharedPreferences.getInstance();
+    if (prefs.containsKey(lastScanKey)) {
+      await deleteDatabase(p.join(await getDatabasesPath(), 'vidnexa_video_index.db'));
+      await prefs.remove(lastScanKey);
+    }
+    if (prefs.containsKey(transferFolderKey)) await prefs.remove(transferFolderKey);
+  } catch (_) {
+    // Non-fatal: a leftover file only takes space.
+  }
+}
+
 Future<void> _initDeferred() async {
+  // New-feature settings (one preferences read each), so Settings rows and
+  // the first player open already have them.
+  unawaited(AirGestureService.instance.load());
+  unawaited(AudioLangPrefs.instance.ensureLoaded());
+  // Data left behind by removed features (Voice Search, Wireless Transfer).
+  unawaited(_removeOldFeatureData());
+
   // Firebase itself is already up (see main()); only the FCM background
   // handler registration is deferred, since nothing on the first frame needs it.
   _guardSync('fcm_background', () {
@@ -401,7 +438,11 @@ class _MyAppState extends State<MyApp> {
                       ),
                       // PipHost: in Android's PiP window, show only the
                       // floating video (see FlotingVideo/pip_host.dart).
-                      child: PipHost(child: child ?? const SizedBox.shrink()),
+                      // TvFocusRing: on a TV, the remote's focus is drawn
+                      // around every control (nothing on a phone).
+                      child: TvFocusRing(
+                        child: PipHost(child: child ?? const SizedBox.shrink()),
+                      ),
                     );
                   },
                   // SplashScreen already builds its own Scaffold — wrapping it

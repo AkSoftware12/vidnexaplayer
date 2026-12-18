@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:videoplayer/features/tv/remote_tap.dart';
 import 'package:provider/provider.dart';
 import 'package:videoplayer/Utils/color.dart';
 
@@ -62,7 +63,7 @@ class PlaybackSpeedDialog {
                             mainAxisAlignment: MainAxisAlignment.center,
                             children: [
                               // Minus Button
-                              GestureDetector(
+                              RemoteTap(
                                 onTap: () {
                                   newSpeed = (newSpeed - 0.1).clamp(0.1, 3.0);
                                   onSpeedChange(newSpeed);
@@ -96,7 +97,7 @@ class PlaybackSpeedDialog {
                               const SizedBox(width: 16),
 
                               // Plus Button
-                              GestureDetector(
+                              RemoteTap(
                                 onTap: () {
                                   newSpeed = (newSpeed + 0.1).clamp(0.1, 3.0);
                                   onSpeedChange(newSpeed);
@@ -138,7 +139,7 @@ class PlaybackSpeedDialog {
                             double speed = options[index];
                             bool isSelected = speed == newSpeed;
 
-                            return GestureDetector(
+                            return RemoteTap(
                               onTap: () {
                                 newSpeed = speed;
                                 onSpeedChange(speed);
@@ -204,7 +205,7 @@ class PlaybackSpeedDialog {
                         children: [
 
                           // OK BUTTON
-                          GestureDetector(
+                          RemoteTap(
                             onTap: () {
                               onSpeedChange(newSpeed);   // final speed apply
                               Navigator.pop(context);    // dialog close
@@ -239,7 +240,7 @@ class PlaybackSpeedDialog {
 
                           const SizedBox(width: 12),
                           // RESET BUTTON
-                          GestureDetector(
+                          RemoteTap(
                             onTap: () {
                               newSpeed = 1.0;
                               onSpeedChange(1.0);
@@ -283,7 +284,7 @@ class PlaybackSpeedDialog {
                           const SizedBox(width: 12),
 
                           // CANCEL BUTTON
-                          GestureDetector(
+                          RemoteTap(
                             onTap: () {
                               onSpeedChange(originalSpeed);
                               Navigator.pop(context);

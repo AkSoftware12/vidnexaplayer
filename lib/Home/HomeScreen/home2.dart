@@ -1,24 +1,22 @@
+import 'package:videoplayer/Utils/pm_filter.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:photo_manager/photo_manager.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:provider/provider.dart';
-import 'package:videoplayer/Utils/color.dart';
 import '../../NotifyListeners/LanguageProvider/home_strings.dart';
 import '../../NotifyListeners/LanguageProvider/language_provider.dart';
 import '../../Utils/app_palette.dart';
-import '../../Utils/scale_in.dart';
-import '../../RecentlyVideos/RecentlyPlayedScreen/recently_played_screen.dart';
-import '../../VideoPLayer/4kPlayer/4k_player.dart';
-import '../../VideoPLayer/VideoList/video_list.dart';
 import 'package:videoplayer/ads/ads_manager.dart';
 import 'BannerSlider/banner_slider.dart';
-import 'BottomsheetHomeScreen/bottomsheet_menu_button.dart';
 import 'all_folders_screen.dart';
+import 'folder_colors.dart';
 import 'hidden_folders.dart';
-import 'folder_style.dart';
 import 'home_sections.dart';
+import '../../features/cleanup/smart_cleanup_service.dart';
+import '../../features/series/series_repository.dart';
 import '../../features/recap/recap_widgets.dart';
+import '../../features/themes/theme_backdrop.dart';
 
 class VideoProvider with ChangeNotifier {
   static const _key = 'recently_played_videos';
@@ -137,6 +135,8 @@ class _HomeScreenState extends State<DemoHomeScreen>
     WidgetsBinding.instance.addObserver(this);
     HiddenFolders.ids.addListener(_onHiddenChanged);
     HiddenFolders.load();
+    FolderColors.load();
+    HomeFolderView.load();
 
     _controller = AnimationController(
       duration: const Duration(milliseconds: 800),
@@ -191,6 +191,7 @@ class _HomeScreenState extends State<DemoHomeScreen>
 
       final albums = await PhotoManager.getAssetPathList(
         type: RequestType.video,
+        filterOption: await PmFilter.option(),
       );
       if (!mounted) return;
 
@@ -292,7 +293,9 @@ class _HomeScreenState extends State<DemoHomeScreen>
     AppPalette.sync(context);
     final lang = context.watch<LocaleProvider>().locale.languageCode;
     return Scaffold(
-      backgroundColor: AppPalette.surface,
+      // Transparent with a new app theme: the shell paints its gradient and
+      // background animation behind Home.
+      backgroundColor: ThemeBackdrop.pageColor,
       body: RefreshIndicator(
         onRefresh: () async {
           // Pull-to-refresh now also rescans the device for new folders —
@@ -302,6 +305,8 @@ class _HomeScreenState extends State<DemoHomeScreen>
                 .loadRecentlyPlayed(),
             _requestPermissionAndLoadAlbums(),
             _statusRowKey.currentState?.reload() ?? Future<void>.value(),
+            SmartCleanupService.instance.scan(force: true),
+            SeriesRepository.instance.load(force: true),
           ]);
         },
         child: SingleChildScrollView(
@@ -367,6 +372,9 @@ class _HomeScreenState extends State<DemoHomeScreen>
                             padding: const EdgeInsets.fromLTRB(14, 16, 14, 0),
                           ),
 
+                          // Smart Cleanup's card is gone from here: it is now the
+                          // "Clean Up" square in the Media line. Smart tools
+                          // appear once, with all six tools.
                           const HomeToolsGrid(),
 
                           const SizedBox(height: 16),

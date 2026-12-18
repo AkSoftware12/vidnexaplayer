@@ -204,7 +204,15 @@ class AudioEffectsService extends ChangeNotifier {
     await handle(player.androidAudioSessionId);
   }
 
+  /// Bumped on every [_attachMusicSession] call. Two session ids reported
+  /// back to back used to run two attaches at once; the second overwrote the
+  /// first backend in [_backends] and that native effect was never released.
+  int _musicAttachGen = 0;
+  int? _musicLatestSession;
+
   Future<void> _attachMusicSession(int? sessionId) async {
+    final gen = ++_musicAttachGen;
+    _musicLatestSession = sessionId;
     final existing = _backends[MediaType.music];
     if (existing is NativeEffectsBackend && existing.sessionId == sessionId) {
       // Same session — just make sure the current curve is live again.
@@ -213,6 +221,7 @@ class AudioEffectsService extends ChangeNotifier {
     }
 
     await _disposeBackend(MediaType.music);
+    if (gen != _musicAttachGen) return; // a newer session id took over
 
     if (sessionId == null || sessionId == 0) {
       // No session yet. This is normal before the first track loads; we simply
@@ -223,6 +232,14 @@ class AudioEffectsService extends ChangeNotifier {
     }
 
     final backend = await NativeEffectsBackend.attach(sessionId);
+    if (gen != _musicAttachGen) {
+      // Superseded while attaching: release this one instead of storing it.
+      // Native effects are keyed by session id, so when the newer call is
+      // for the SAME session its own attach already replaced this bundle —
+      // releasing here would tear down the newer one.
+      if (_musicLatestSession != sessionId) await backend?.dispose();
+      return;
+    }
     if (backend == null) {
       _unsupportedReason = 'device';
       notifyListeners();
@@ -642,7 +659,10 @@ class AudioEffectsService extends ChangeNotifier {
         backend is NativeEffectsBackend;
 
     // Stop any capture on the players that should not have one.
-    for (final entry in _backends.entries) {
+    // Iterate a copy: each await below lets a session-id change dispose or
+    // replace a backend, which mutated the live map mid-loop ("Concurrent
+    // modification during iteration").
+    for (final entry in _backends.entries.toList()) {
       final b = entry.value;
       if (b is! NativeEffectsBackend) continue;
       final on = wanted && identical(b, backend);

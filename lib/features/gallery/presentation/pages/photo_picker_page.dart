@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 
 import '../../../../NotifyListeners/LanguageProvider/device_strings.dart';
 import '../../../../NotifyListeners/LanguageProvider/language_provider.dart';
+import '../../../../Utils/app_palette.dart';
 import '../../../../Utils/color.dart';
 import 'package:videoplayer/ads/ads_manager.dart';
 import '../../domain/entities/photo_entity.dart';
@@ -22,12 +23,22 @@ class PhotoPickerPage extends StatefulWidget {
     required this.title,
     this.minSelection = 1,
     this.maxSelection = 1,
+    this.nextLabel,
+    this.onNext,
   });
 
   final GalleryRepository repository;
   final String title;
   final int minSelection;
   final int maxSelection;
+
+  /// When set, a full-width button with this label ("{n}" = how many are
+  /// picked) sits at the bottom instead of the "Done" action at the top.
+  final String? nextLabel;
+
+  /// With [nextLabel]: receives the picks (in tap order) instead of them
+  /// being popped.
+  final void Function(BuildContext context, List<PhotoEntity> photos)? onNext;
 
   @override
   State<PhotoPickerPage> createState() => _PhotoPickerPageState();
@@ -93,10 +104,13 @@ class _PhotoPickerPageState extends State<PhotoPickerPage> {
 
   void _done() {
     final byId = {for (final photo in _photos) photo.id: photo};
-    Navigator.pop(
-      context,
-      [for (final id in _selected) if (byId[id] != null) byId[id]!],
-    );
+    final picked = [for (final id in _selected) if (byId[id] != null) byId[id]!];
+    final next = widget.onNext;
+    if (next != null) {
+      next(context, picked);
+      return;
+    }
+    Navigator.pop(context, picked);
   }
 
   @override
@@ -119,6 +133,7 @@ class _PhotoPickerPageState extends State<PhotoPickerPage> {
             ),
           ),
           actions: [
+            if (widget.nextLabel == null)
             TextButton(
               onPressed: enough ? _done : null,
               child: Text(
@@ -131,7 +146,18 @@ class _PhotoPickerPageState extends State<PhotoPickerPage> {
             ),
           ],
         ),
-        bottomNavigationBar: const BottomBannerBar(),
+        bottomNavigationBar: widget.nextLabel == null
+            ? const BottomBannerBar()
+            : Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _NextBar(
+                    label: widget.nextLabel!.replaceAll('{n}', '${_selected.length}'),
+                    onTap: enough ? _done : null,
+                  ),
+                  const BottomBannerBar(),
+                ],
+              ),
         body: _loading
             ? Center(
                 child: CircularProgressIndicator(color: ColorSelect.maineColor),
@@ -227,6 +253,52 @@ class _PhotoPickerPageState extends State<PhotoPickerPage> {
                   ),
                 ],
               ),
+      ),
+    );
+  }
+}
+
+/// The bottom "Next" button of [PhotoPickerPage] (with `nextLabel`).
+class _NextBar extends StatelessWidget {
+  const _NextBar({required this.label, required this.onTap});
+
+  final String label;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    AppPalette.sync(context);
+    final enabled = onTap != null;
+    return Material(
+      color: AppPalette.card,
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(14, 8, 14, 8),
+          child: SizedBox(
+            width: double.infinity,
+            height: 48,
+            child: Material(
+              color: enabled ? AppPalette.accent : AppPalette.raised,
+              borderRadius: BorderRadius.circular(14),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(14),
+                onTap: onTap,
+                child: Center(
+                  child: Text(
+                    label,
+                    style: TextStyle(
+                      fontFamily: 'Poppins',
+                      fontSize: 15,
+                      fontWeight: FontWeight.w700,
+                      color: enabled ? AppPalette.onAccent : AppPalette.textS,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }

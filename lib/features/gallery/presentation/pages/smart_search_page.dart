@@ -113,43 +113,20 @@ class _SearchField extends StatelessWidget {
         textInputAction: TextInputAction.search,
         style: TextStyle(fontFamily: 'Poppins', fontSize: 13.sp),
         decoration: InputDecoration(
-          hintText: controller.listening && controller.partial.isNotEmpty
-              ? controller.partial
-              : DeviceStrings.t(lang, 'gallery_search_hint'),
+          hintText: DeviceStrings.t(lang, 'gallery_search_hint'),
           hintStyle: TextStyle(fontFamily: 'Poppins', fontSize: 12.sp,
             color: Colors.grey.shade500,
           ),
           prefixIcon: Icon(Icons.search, size: 20.sp),
-          suffixIcon: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (field.text.isNotEmpty)
-                IconButton(
+          suffixIcon: field.text.isEmpty
+              ? null
+              : IconButton(
                   icon: Icon(Icons.close, size: 18.sp),
                   onPressed: () {
                     field.clear();
                     controller.clear();
                   },
                 ),
-              IconButton(
-                icon: Icon(
-                  controller.listening ? Icons.mic : Icons.mic_none,
-                  size: 20.sp,
-                  color: controller.listening
-                      ? Colors.redAccent
-                      : ColorSelect.maineColor,
-                ),
-                onPressed: () async {
-                  await controller.toggleMic();
-                  // A finished voice result becomes the field's text so it can
-                  // be edited rather than only re-spoken.
-                  if (controller.rawText != field.text) {
-                    field.text = controller.rawText;
-                  }
-                },
-              ),
-            ],
-          ),
           filled: true,
           fillColor: Theme.of(context).brightness == Brightness.dark
               ? Colors.white10

@@ -7,6 +7,7 @@ import '../../Utils/app_palette.dart';
 import 'package:videoplayer/ads/ads_manager.dart';
 import '../file_browser/file_kind.dart';
 import 'media_list_page.dart';
+import 'media_permission.dart';
 import 'media_store.dart';
 
 /// Every folder that holds files, biggest first.
@@ -41,6 +42,7 @@ class FolderListPage extends StatefulWidget {
 class _FolderListPageState extends State<FolderListPage> {
   List<MediaFolder> _folders = const [];
   bool _loading = true;
+  bool _denied = false;
   String _query = '';
   bool _searchOpen = false;
   final TextEditingController _searchCtrl = TextEditingController();
@@ -72,6 +74,14 @@ class _FolderListPageState extends State<FolderListPage> {
   }
 
   Future<void> _load({bool refresh = false}) async {
+    if (!await ensureMediaPermission()) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _denied = true;
+      });
+      return;
+    }
     final rows = await MediaStoreRepo.instance.folders(
       refresh: refresh,
       volume: widget.volume,
@@ -80,6 +90,7 @@ class _FolderListPageState extends State<FolderListPage> {
     setState(() {
       _folders = rows;
       _loading = false;
+      _denied = false;
     });
   }
 
@@ -208,7 +219,13 @@ class _FolderListPageState extends State<FolderListPage> {
     return Scaffold(
       backgroundColor: AppPalette.surface,
       appBar: appBar,
-      body: list,
+      body: _denied && !_loading
+          ? MediaPermissionNotice(
+              onRetry: () {
+                if (mounted) _load(refresh: true);
+              },
+            )
+          : list,
     );
   }
 

@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:io' show Platform;
 
-import 'package:flutter/foundation.dart' show kDebugMode;
+import 'package:flutter/foundation.dart' show kDebugMode, visibleForTesting;
 import 'package:flutter/widgets.dart';
 import 'package:in_app_purchase/in_app_purchase.dart';
 import 'package:in_app_purchase_android/billing_client_wrappers.dart';
@@ -149,9 +149,11 @@ class BillingService extends ChangeNotifier with WidgetsBindingObserver {
   /// Computed from `rawPrice` — the exact amounts Play charges — so the figure
   /// on the badge is arithmetic, not marketing. Null unless a real discount
   /// offer is live.
-  int? get yearlyDiscountPercent {
-    final ProductDetails? was = _yearlyBaseline;
-    final ProductDetails? now = _yearly;
+  int? get yearlyDiscountPercent => discountPercent(_yearlyBaseline, _yearly);
+
+  /// Percent that [now] takes off [was], or null when it is not a discount.
+  @visibleForTesting
+  static int? discountPercent(ProductDetails? was, ProductDetails? now) {
     if (was == null || now == null) return null;
     if (was.rawPrice <= 0 || now.rawPrice >= was.rawPrice) return null;
     return (((was.rawPrice - now.rawPrice) / was.rawPrice) * 100).round();
@@ -159,6 +161,73 @@ class BillingService extends ChangeNotifier with WidgetsBindingObserver {
 
   /// See [yearlyPrice].
   String? get lifetimePrice => _lifetime?.price;
+
+  /// ISO-8601 billing period of [product]'s repeating phase — `P1M`, `P1Y`,
+  /// `P3M`… — exactly as Play reports it, so the paywall never has to assume
+  /// what a base plan's id means. Null for the one-time lifetime product.
+  static String? billingPeriodOf(ProductDetails? product) {
+    if (product is! GooglePlayProductDetails) return null;
+    final int? index = product.subscriptionIndex;
+    final List<SubscriptionOfferDetailsWrapper>? offers =
+        product.productDetails.subscriptionOfferDetails;
+    if (index == null || offers == null || index >= offers.length) return null;
+    final List<PricingPhaseWrapper> phases = offers[index].pricingPhases;
+    if (phases.isEmpty) return null;
+    // The last phase is the one that repeats; any before it are intro prices.
+    return phases.last.billingPeriod;
+  }
+
+  /// `P3M` -> `(count: 3, unit: 'M')`; null for anything else.
+  static ({int count, String unit})? parsePeriod(String? iso) {
+    if (iso == null) return null;
+    final RegExpMatch? m = RegExp(r'^P(\d+)([DWMY])$').firstMatch(iso.trim());
+    if (m == null) return null;
+    final int count = int.parse(m.group(1)!);
+    if (count <= 0) return null;
+    return (count: count, unit: m.group(2)!);
+  }
+
+  /// Whole months in [iso] (`P1Y` -> 12), or null for weeks/days/unknown.
+  static int? monthsIn(String? iso) {
+    final ({int count, String unit})? period = parsePeriod(iso);
+    if (period == null) return null;
+    if (period.unit == 'Y') return 12 * period.count;
+    if (period.unit == 'M') return period.count;
+    return null;
+  }
+
+  /// Whether the yearly card may say "cheapest": per month it costs less than
+  /// the monthly plan (when there is one), and up front less than lifetime.
+  /// Pure arithmetic on Play's own prices, never a marketing claim.
+  @visibleForTesting
+  static bool isYearlyCheapest({
+    required ProductDetails? yearly,
+    ProductDetails? monthly,
+    ProductDetails? lifetime,
+  }) {
+    if (yearly == null || yearly.rawPrice <= 0) return false;
+    final int yearMonths = monthsIn(billingPeriodOf(yearly)) ?? 12;
+    if (monthly != null && monthly.rawPrice > 0) {
+      final int monthMonths = monthsIn(billingPeriodOf(monthly)) ?? 1;
+      if (yearly.rawPrice / yearMonths >= monthly.rawPrice / monthMonths) {
+        return false;
+      }
+    }
+    if (lifetime != null &&
+        lifetime.rawPrice > 0 &&
+        yearly.rawPrice >= lifetime.rawPrice) {
+      return false;
+    }
+    return true;
+  }
+
+  /// [isYearlyCheapest] on the standing yearly price, so a launch discount
+  /// can never be what makes the claim true.
+  bool get yearlyIsCheapest => isYearlyCheapest(
+        yearly: _yearlyBaseline ?? _yearly,
+        monthly: _monthly,
+        lifetime: _lifetime,
+      );
 
   // ───────────────────────────────────────────────────────────────────────
   //  What the active entitlement actually is
@@ -347,7 +416,16 @@ class BillingService extends ChangeNotifier with WidgetsBindingObserver {
   /// merges the answers, so one call covers `lifetime` (one-time) and
   /// `premium` (subscription) together — the ids that do not exist under a
   /// given type simply come back in `notFoundIDs`.
-  Future<void> loadProducts() async {
+  /// Callers that arrive while a query is running share it: two overlapping
+  /// product queries only add load on Play Billing (whose listener firing
+  /// twice for one call crashed 1.0.41 — fixed in in_app_purchase_android
+  /// 0.5.4; this keeps the call count down as well).
+  Future<void> loadProducts() => _productsInFlight ??=
+      _loadProducts().whenComplete(() => _productsInFlight = null);
+
+  Future<void>? _productsInFlight;
+
+  Future<void> _loadProducts() async {
     _loadingProducts = true;
     notifyListeners();
 
@@ -375,12 +453,12 @@ class BillingService extends ChangeNotifier with WidgetsBindingObserver {
       // A discount offer, when Play returns one, is what the user is actually
       // charged; the plain base plan then becomes the "was" price.
       final yearlyOffers =
-          _basePlanOffers(response.productDetails, kYearlyBasePlanId);
+          basePlanOffers(response.productDetails, kYearlyBasePlanId);
       _yearly = yearlyOffers.promo ?? yearlyOffers.plain;
       _yearlyBaseline = yearlyOffers.promo == null ? null : yearlyOffers.plain;
 
       _monthly =
-          _basePlanOffers(response.productDetails, kMonthlyBasePlanId).plain;
+          basePlanOffers(response.productDetails, kMonthlyBasePlanId).plain;
 
       _logRawOffers(response.productDetails);
     } catch (error) {
@@ -458,8 +536,9 @@ class BillingService extends ChangeNotifier with WidgetsBindingObserver {
   /// the strikethrough is the real standing price and the large number is the
   /// real discounted one, both straight from Play. A hardcoded "was ₹1,999" the
   /// product never sold at is deceptive pricing under Play policy.
-  ({GooglePlayProductDetails? plain, GooglePlayProductDetails? promo})
-      _basePlanOffers(List<ProductDetails> all, String basePlanId) {
+  @visibleForTesting
+  static ({GooglePlayProductDetails? plain, GooglePlayProductDetails? promo})
+      basePlanOffers(List<ProductDetails> all, String basePlanId) {
     GooglePlayProductDetails? plain;
     GooglePlayProductDetails? promo;
 
@@ -601,53 +680,21 @@ class BillingService extends ChangeNotifier with WidgetsBindingObserver {
         return;
       }
 
-      var entitled = false;
-      var pending = false;
-      var ownsLifetime = false;
-      DateTime? subTime;
-      var subRenewing = false;
+      final summary = summarizePurchases(response.pastPurchases);
 
-      for (final GooglePlayPurchaseDetails purchase in response.pastPurchases) {
-        if (purchase.productID != kSubscriptionId &&
-            purchase.productID != kLifetimeId) {
-          continue;
-        }
-
-        // PENDING is not ownership. Play lists a UPI payment awaiting
-        // settlement here, and granting on it hands out premium for a payment
-        // that may never arrive.
-        if (purchase.billingClientPurchase.purchaseState ==
-            PurchaseStateWrapper.pending) {
-          pending = true;
-          continue;
-        }
-        if (purchase.billingClientPurchase.purchaseState !=
-            PurchaseStateWrapper.purchased) {
-          continue;
-        }
-
-        entitled = true;
-
-        // Remember which kind of entitlement this is, and when it was bought,
-        // so the paywall can tell a subscriber their renewal date apart from a
-        // lifetime owner who has none.
-        if (purchase.productID == kLifetimeId) {
-          ownsLifetime = true;
-        } else {
-          subTime = DateTime.fromMillisecondsSinceEpoch(
-            purchase.billingClientPurchase.purchaseTime,
-          );
-          subRenewing = purchase.billingClientPurchase.isAutoRenewing;
-        }
-
-        // A purchase restored from a previous install can still be
-        // unacknowledged — the app may have been killed before it settled the
-        // first time. Google auto-refunds anything left unacknowledged for
-        // three days, so every pass has to re-check.
-        if (purchase.pendingCompletePurchase) {
-          await _complete(purchase);
-        }
+      // A purchase restored from a previous install can still be
+      // unacknowledged — the app may have been killed before it settled the
+      // first time. Google auto-refunds anything left unacknowledged for
+      // three days, so every pass has to re-check.
+      for (final GooglePlayPurchaseDetails purchase in summary.toComplete) {
+        await _complete(purchase);
       }
+
+      final bool entitled = summary.entitled;
+      final bool pending = summary.pending;
+      final bool ownsLifetime = summary.ownsLifetime;
+      final DateTime? subTime = summary.subscriptionPurchasedAt;
+      final bool subRenewing = summary.subscriptionAutoRenewing;
 
       _hasPendingPurchase = pending;
       _ownsLifetime = ownsLifetime;
@@ -660,6 +707,72 @@ class BillingService extends ChangeNotifier with WidgetsBindingObserver {
       _lastError = 'Could not check your purchases. Please try again.';
       notifyListeners();
     }
+  }
+
+  /// Turns what Play says this account owns into the entitlement.
+  ///
+  /// Pure, so the rules (pending is not ownership, lifetime survives without a
+  /// subscription, unacknowledged purchases get settled) are unit-tested.
+  @visibleForTesting
+  static ({
+    bool entitled,
+    bool pending,
+    bool ownsLifetime,
+    DateTime? subscriptionPurchasedAt,
+    bool subscriptionAutoRenewing,
+    List<GooglePlayPurchaseDetails> toComplete,
+  }) summarizePurchases(Iterable<GooglePlayPurchaseDetails> purchases) {
+    final toComplete = <GooglePlayPurchaseDetails>[];
+    var entitled = false;
+    var pending = false;
+    var ownsLifetime = false;
+    DateTime? subTime;
+    var subRenewing = false;
+
+    for (final GooglePlayPurchaseDetails purchase in purchases) {
+      if (purchase.productID != kSubscriptionId &&
+          purchase.productID != kLifetimeId) {
+        continue;
+      }
+
+      // PENDING is not ownership. Play lists a UPI payment awaiting
+      // settlement here, and granting on it hands out premium for a payment
+      // that may never arrive.
+      if (purchase.billingClientPurchase.purchaseState ==
+          PurchaseStateWrapper.pending) {
+        pending = true;
+        continue;
+      }
+      if (purchase.billingClientPurchase.purchaseState !=
+          PurchaseStateWrapper.purchased) {
+        continue;
+      }
+
+      entitled = true;
+
+      // Remember which kind of entitlement this is, and when it was bought,
+      // so the paywall can tell a subscriber their renewal date apart from a
+      // lifetime owner who has none.
+      if (purchase.productID == kLifetimeId) {
+        ownsLifetime = true;
+      } else {
+        subTime = DateTime.fromMillisecondsSinceEpoch(
+          purchase.billingClientPurchase.purchaseTime,
+        );
+        subRenewing = purchase.billingClientPurchase.isAutoRenewing;
+      }
+
+      if (purchase.pendingCompletePurchase) toComplete.add(purchase);
+    }
+
+    return (
+      entitled: entitled,
+      pending: pending,
+      ownsLifetime: ownsLifetime,
+      subscriptionPurchasedAt: subTime,
+      subscriptionAutoRenewing: subRenewing,
+      toComplete: toComplete,
+    );
   }
 
   // ───────────────────────────────────────────────────────────────────────

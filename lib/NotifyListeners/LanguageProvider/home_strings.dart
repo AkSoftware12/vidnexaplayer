@@ -46,6 +46,12 @@ class HomeStrings {
       'home_menu_delete_failed': 'Could not delete the videos',
       'home_hidden_folders': 'Hidden folders',
       'home_menu_hide': 'Hide',
+      'home_menu_color': 'Folder colour',
+      'home_view_list': 'List',
+      'home_view_grid3': 'Grid, 3 a row',
+      'home_view_grid4': 'Grid, 4 a row',
+      'home_view_colorful': 'Colourful / normal',
+      'home_color_hint': 'Tip: long-press a folder on Home to change its colour.',
 
       // DialogHomeScreen/FolderInfoDialog/folder_info_dialog.dart
       'folder_info_title': 'Folder Info',
@@ -63,7 +69,6 @@ class HomeStrings {
       'home_cat_files': 'Files',
       'home_cat_music': 'Music',
       'home_cat_status_saver': 'Status Saver',
-      'home_cat_network': 'Network',
       'home_cat_vault': 'Private Vault',
 
       // ComingSoon/coming_soon.dart
@@ -133,32 +138,12 @@ class HomeStrings {
       'fb_by_folder': 'By folder',
       'fb_no_duplicates': 'No duplicates found',
       'fb_dupes_summary': '{groups} sets of duplicates · {size} wasted',
-      'fb_scan_no_folder':
-          'That folder is no longer available. Choose it again.',
-
-      // ── Wireless transfer ──
-      'fb_wireless': 'Wireless transfer',
-      'fb_wireless_on': 'Server running',
-      'fb_wireless_off': 'Server stopped',
-      'fb_wireless_body':
-          'Open this exact address in any browser on the same Wi-Fi to '
-              'download files from this folder. The code in it changes every '
-              'time you start, so only someone you give it to can connect. '
-              'Downloads only — nothing can be written to your phone.',
-      'fb_wireless_start': 'Start server',
-      'fb_wireless_stop': 'Stop server',
-      'fb_wireless_stats': 'Sharing {files} files · {hits} requests',
-      'fb_wifi_needed': 'Connect to Wi-Fi first',
-      'fb_wireless_no_folder': 'No folder chosen',
-      'fb_pick_folder': 'Choose folder',
-      'fb_change_folder': 'Change',
 
       // ── File Manager tool rows ──
       'device_tools': 'Tools',
       'device_tools_recent': 'Changed in the last 30 days',
       'device_tools_analyzer': 'See what is using the space',
       'device_tools_duplicates': 'Find identical copies',
-      'device_tools_wireless': 'Download to a PC over Wi-Fi',
 
       // RecentlyVideos/RecentlyPlayedScreen/recently_played_screen.dart
       'home_recently_played_title': 'Recently Played',
@@ -234,6 +219,12 @@ class HomeStrings {
       'home_menu_delete_failed': 'वीडियो नहीं हटाए जा सके',
       'home_hidden_folders': 'छुपे हुए फ़ोल्डर',
       'home_menu_hide': 'छुपाएं',
+      'home_menu_color': 'फ़ोल्डर का रंग',
+      'home_view_list': 'सूची',
+      'home_view_grid3': 'ग्रिड, एक पंक्ति में 3',
+      'home_view_grid4': 'ग्रिड, एक पंक्ति में 4',
+      'home_view_colorful': 'रंगीन / सामान्य',
+      'home_color_hint': 'टिप: रंग बदलने के लिए होम पर किसी फ़ोल्डर को देर तक दबाएं।',
 
       // DialogHomeScreen/FolderInfoDialog/folder_info_dialog.dart
       'folder_info_title': 'फ़ोल्डर जानकारी',
@@ -251,7 +242,6 @@ class HomeStrings {
       'home_cat_files': 'फ़ाइलें',
       'home_cat_music': 'संगीत',
       'home_cat_status_saver': 'स्टेटस सेवर',
-      'home_cat_network': 'नेटवर्क',
       'home_cat_vault': 'प्राइवेट वॉल्ट',
 
       // ComingSoon/coming_soon.dart
@@ -321,32 +311,12 @@ class HomeStrings {
       'fb_by_folder': 'फ़ोल्डर के हिसाब से',
       'fb_no_duplicates': 'कोई डुप्लिकेट नहीं मिली',
       'fb_dupes_summary': '{groups} डुप्लिकेट सेट · {size} बर्बाद',
-      'fb_scan_no_folder':
-          'वह फ़ोल्डर अब उपलब्ध नहीं है। उसे फिर से चुनें।',
-
-      // ── Wireless transfer ──
-      'fb_wireless': 'वायरलेस ट्रांसफ़र',
-      'fb_wireless_on': 'सर्वर चालू है',
-      'fb_wireless_off': 'सर्वर बंद है',
-      'fb_wireless_body':
-          'इसी Wi-Fi पर किसी भी ब्राउज़र में ठीक यही पता खोलें और फ़ोल्डर की '
-              'फ़ाइलें डाउनलोड करें। इसमें लगा कोड हर बार बदलता है, इसलिए सिर्फ़ '
-              'वही जुड़ पाएगा जिसे आप ये पता देंगे। सिर्फ़ डाउनलोड — फ़ोन पर कुछ '
-              'लिखा नहीं जा सकता।',
-      'fb_wireless_start': 'सर्वर चालू करें',
-      'fb_wireless_stop': 'सर्वर बंद करें',
-      'fb_wireless_stats': '{files} फ़ाइलें शेयर · {hits} रिक्वेस्ट',
-      'fb_wifi_needed': 'पहले Wi-Fi से जुड़ें',
-      'fb_wireless_no_folder': 'कोई फ़ोल्डर नहीं चुना',
-      'fb_pick_folder': 'फ़ोल्डर चुनें',
-      'fb_change_folder': 'बदलें',
 
       // ── File Manager tool rows ──
       'device_tools': 'टूल',
       'device_tools_recent': 'पिछले 30 दिन में बदली',
       'device_tools_analyzer': 'देखें जगह कहाँ जा रही है',
       'device_tools_duplicates': 'एक जैसी कॉपी खोजें',
-      'device_tools_wireless': 'Wi-Fi से PC पर डाउनलोड करें',
 
       // RecentlyVideos/RecentlyPlayedScreen/recently_played_screen.dart
       'home_recently_played_title': 'हाल ही में चलाए गए',

@@ -9,6 +9,7 @@ import '../../Utils/app_palette.dart';
 import 'package:videoplayer/ads/ads_manager.dart';
 import '../file_browser/file_kind.dart';
 import 'media_list_page.dart';
+import 'media_permission.dart';
 import 'media_store.dart';
 
 /// What is using the space, by type and by folder.
@@ -35,6 +36,7 @@ class _StorageAnalyzerPageState extends State<StorageAnalyzerPage> {
   List<MediaFile> _files = const [];
   List<MediaFolder> _folders = const [];
   bool _loading = true;
+  bool _denied = false;
 
   String get _lang => context.read<LocaleProvider>().locale.languageCode;
   String _t(String key) => HomeStrings.t(_lang, key);
@@ -53,6 +55,15 @@ class _StorageAnalyzerPageState extends State<StorageAnalyzerPage> {
   }
 
   Future<void> _load({bool refresh = false}) async {
+    if (!await ensureMediaPermission()) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _denied = true;
+      });
+      return;
+    }
+    if (_denied && mounted) setState(() => _denied = false);
     final files = await MediaStoreRepo.instance.files(
       MediaKind.all,
       refresh: refresh,
@@ -108,7 +119,13 @@ class _StorageAnalyzerPageState extends State<StorageAnalyzerPage> {
           ),
         ),
       ),
-      body: _loading
+      body: _denied && !_loading
+          ? MediaPermissionNotice(
+              onRetry: () {
+                if (mounted) _load(refresh: true);
+              },
+            )
+          : _loading
           ? Center(child: CircularProgressIndicator(color: widget.accent))
           : RefreshIndicator(
               color: widget.accent,

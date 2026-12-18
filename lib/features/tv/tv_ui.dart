@@ -1,74 +1,55 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
-const kTvPurple = Color(0xFF7C3AED);
-const kTvBg = Color(0xFF0E0B16);
-const kTvCard = Color(0xFF1C1828);
+export 'tv_strings.dart';
+
+// The TV look (design canvas): deep indigo background, lighter purple cards,
+// a bright violet for the selected item and yellow progress lines.
+const kTvPurple = Color(0xFF7B2DFF);
+const kTvBg = Color(0xFF1E0870);
+const kTvCard = Color(0xFF3F1FA4);
+const kTvChip = Color(0xFF583BB4);
+const kTvYellow = Color(0xFFF3B343);
+const kTvBgGradient = LinearGradient(
+  colors: [Color(0xFF170559), Color(0xFF2A0A93)],
+  begin: Alignment.topLeft,
+  end: Alignment.bottomRight,
+);
 
 /// Space kept free at the screen edges (TV overscan).
 const double kTvSafe = 48;
 
-class TvStrings {
-  static const Map<String, Map<String, String>> _values = {
-    'en': {
-      'tv_home': 'Home',
-      'tv_videos': 'Videos',
-      'tv_series': 'Series',
-      'tv_music': 'Music',
-      'tv_usb': 'USB / Folders',
-      'tv_settings': 'Settings',
-      'tv_continue': 'Continue watching',
-      'tv_recent': 'Recently added',
-      'tv_empty': 'Nothing here yet',
-      'tv_usb_in': '{name} connected · {n} videos found · Press OK to open',
-      'tv_usb_out': 'USB drive removed',
-      'tv_storage_tv': 'TV storage',
-      'tv_videos_n': '{n} videos',
-      'tv_pick_folder': 'Choose a folder on the drive',
-      'tv_opt_subs': 'Subtitles',
-      'tv_opt_audio': 'Audio language',
-      'tv_opt_speed': 'Speed',
-      'tv_opt_fit': 'Fit',
-      'tv_opt_sleep': 'Sleep',
-      'tv_opt_sync': 'Audio sync',
-      'tv_skip_intro': 'Skip Intro',
-      'tv_next_ep': 'Next episode',
-      'tv_language': 'Language',
-      'tv_premium': 'Premium',
-      'tv_about': 'About',
-    },
-    'hi': {
-      'tv_home': 'Home',
-      'tv_videos': 'Videos',
-      'tv_series': 'Series',
-      'tv_music': 'गाने',
-      'tv_usb': 'USB / Folders',
-      'tv_settings': 'Settings',
-      'tv_continue': 'जारी रखें',
-      'tv_recent': 'हाल ही में जोड़ी गई',
-      'tv_empty': 'यहाँ अभी कुछ नहीं',
-      'tv_usb_in': '{name} लगी है · {n} videos मिलीं · OK से खोलें',
-      'tv_usb_out': 'USB / pendrive निकाली गई',
-      'tv_storage_tv': 'TV storage',
-      'tv_videos_n': '{n} videos',
-      'tv_pick_folder': 'Pendrive का folder चुनें',
-      'tv_opt_subs': 'Subtitle',
-      'tv_opt_audio': 'Audio भाषा',
-      'tv_opt_speed': 'Speed',
-      'tv_opt_fit': 'Fit',
-      'tv_opt_sleep': 'Sleep',
-      'tv_opt_sync': 'Audio sync',
-      'tv_skip_intro': 'Skip Intro',
-      'tv_next_ep': 'अगला episode',
-      'tv_language': 'भाषा',
-      'tv_premium': 'Premium',
-      'tv_about': 'जानकारी',
-    },
-  };
+/// Text on the design canvas (see [TvCanvas]: sizes are canvas pixels).
+const TextStyle kTvTitle = TextStyle(fontFamily: 'Poppins', color: Colors.white, fontSize: 40, fontWeight: FontWeight.w800);
+const TextStyle kTvBody = TextStyle(fontFamily: 'Poppins', color: Colors.white, fontSize: 30, fontWeight: FontWeight.w600);
+const TextStyle kTvMuted = TextStyle(fontFamily: 'Poppins', color: Colors.white70, fontSize: 24);
+const TextStyle kTvBold = TextStyle(fontFamily: 'Poppins', color: Colors.white, fontSize: 30, fontWeight: FontWeight.w800);
 
-  static String t(String lang, String key) => _values[lang]?[key] ?? _values['en']![key] ?? key;
-  static Iterable<String> get keys => _values['en']!.keys;
-  static bool hasHindi(String key) => _values['hi']!.containsKey(key);
+TextStyle tvStyle(double size, {FontWeight weight = FontWeight.w600, Color color = Colors.white}) =>
+    TextStyle(fontFamily: 'Poppins', color: color, fontSize: size, fontWeight: weight);
+
+/// Every TV screen is laid out on the 2000 × 1125 design canvas and scaled
+/// to the real screen, so it looks like the design on 720p, 1080p and 4K
+/// boxes alike. Focus, scrolling and taps all work through the scale.
+class TvCanvas extends StatelessWidget {
+  const TvCanvas({super.key, required this.child});
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => FittedBox(
+        fit: BoxFit.contain,
+        child: SizedBox(width: 2000, height: 1125, child: child),
+      );
+}
+
+/// The indigo gradient every TV screen sits on.
+class TvBackground extends StatelessWidget {
+  const TvBackground({super.key, required this.child});
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) =>
+      DecoratedBox(decoration: const BoxDecoration(gradient: kTvBgGradient), child: child);
 }
 
 /// Anything the remote can reach: on focus a 3 px white border, a soft
@@ -79,9 +60,10 @@ class TvFocusable extends StatefulWidget {
     required this.child,
     required this.onTap,
     this.autofocus = false,
-    this.radius = 16,
+    this.radius = 28,
     this.focusNode,
     this.onFocus,
+    this.scale = 1.05,
   });
 
   final Widget child;
@@ -90,6 +72,7 @@ class TvFocusable extends StatefulWidget {
   final double radius;
   final FocusNode? focusNode;
   final VoidCallback? onFocus;
+  final double scale;
 
   @override
   State<TvFocusable> createState() => _TvFocusableState();
@@ -103,13 +86,15 @@ class _TvFocusableState extends State<TvFocusable> {
     return FocusableActionDetector(
       focusNode: widget.focusNode,
       autofocus: widget.autofocus,
-      onShowFocusHighlight: (f) {
+      // Focus, not "focus highlight": the highlight mode starts as touch on
+      // Android, which hid the ring on the card focused at start-up.
+      onFocusChange: (f) {
+        if (!mounted) return;
         setState(() => _focused = f);
         if (f) {
           widget.onFocus?.call();
           // Keep the focused card on screen inside scrolling rows.
-          Scrollable.ensureVisible(context,
-              alignment: 0.5, duration: const Duration(milliseconds: 180));
+          Scrollable.ensureVisible(context, alignment: 0.5, duration: const Duration(milliseconds: 180));
         }
       },
       shortcuts: const {
@@ -127,18 +112,18 @@ class _TvFocusableState extends State<TvFocusable> {
       child: GestureDetector(
         onTap: widget.onTap,
         child: AnimatedScale(
-          scale: _focused ? 1.05 : 1,
+          scale: _focused ? widget.scale : 1,
           duration: const Duration(milliseconds: 140),
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 140),
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(widget.radius),
-              border: Border.all(color: _focused ? Colors.white : Colors.transparent, width: 3),
+              border: Border.all(color: _focused ? Colors.white : Colors.transparent, width: 6),
               boxShadow: _focused
-                  ? [BoxShadow(color: kTvPurple.withValues(alpha: 0.55), blurRadius: 22, spreadRadius: 2)]
+                  ? [BoxShadow(color: kTvPurple.withValues(alpha: 0.75), blurRadius: 44, spreadRadius: 4)]
                   : const [],
             ),
-            child: ClipRRect(borderRadius: BorderRadius.circular(widget.radius - 2), child: widget.child),
+            child: ClipRRect(borderRadius: BorderRadius.circular(widget.radius - 5), child: widget.child),
           ),
         ),
       ),
@@ -146,7 +131,146 @@ class _TvFocusableState extends State<TvFocusable> {
   }
 }
 
-/// TV text sizes: body ≥ 16, titles ≥ 28 (10-foot UI).
-const TextStyle kTvTitle = TextStyle(fontFamily: 'Poppins', color: Colors.white, fontSize: 28, fontWeight: FontWeight.w800);
-const TextStyle kTvBody = TextStyle(fontFamily: 'Poppins', color: Colors.white, fontSize: 18);
-const TextStyle kTvMuted = TextStyle(fontFamily: 'Poppins', color: Colors.white60, fontSize: 16);
+/// A rounded pill (tabs, buttons, value chips). [selected] = white with dark
+/// text, else purple.
+class TvPill extends StatelessWidget {
+  const TvPill(this.label, {super.key, this.selected = false, this.icon, this.color});
+  final String label;
+  final bool selected;
+  final IconData? icon;
+  final Color? color;
+
+  @override
+  Widget build(BuildContext context) {
+    final fg = selected ? const Color(0xFF2A0A93) : Colors.white;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 34, vertical: 16),
+      decoration: BoxDecoration(
+        color: selected ? Colors.white : (color ?? kTvCard),
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Row(mainAxisSize: MainAxisSize.min, children: [
+        if (icon != null) ...[Icon(icon, color: fg, size: 32), const SizedBox(width: 10)],
+        Text(label, style: tvStyle(30, weight: FontWeight.w700, color: fg)),
+      ]),
+    );
+  }
+}
+
+/// Back inside a tab: the open tab may claim it (go up a level) before Back
+/// moves focus to the menu. Set by a tab while it has somewhere to go back to.
+class TvBack {
+  static bool Function()? handler;
+}
+
+/// A short message at the bottom of the screen.
+void tvToast(BuildContext context, String text) =>
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(text), duration: const Duration(seconds: 3)));
+
+TraversalDirection? _dirOf(LogicalKeyboardKey k) => switch (k) {
+      LogicalKeyboardKey.arrowLeft => TraversalDirection.left,
+      LogicalKeyboardKey.arrowRight => TraversalDirection.right,
+      LogicalKeyboardKey.arrowUp => TraversalDirection.up,
+      LogicalKeyboardKey.arrowDown => TraversalDirection.down,
+      _ => null,
+    };
+
+/// Arrow keys inside a TV content area (a FocusScope):
+/// * inside a [TvRow] ◀ ▶ move along the row and never jump to another one;
+///   ▲ ▼ go to the nearest row or item above / below, back to the card that
+///   row had focused last;
+/// * ◀ with nothing further left calls [onLeftEdge] (back to the menu);
+/// * nothing ever moves focus out of the area by accident.
+KeyEventResult tvAreaKey(FocusScopeNode area, KeyEvent e, {VoidCallback? onLeftEdge}) {
+  if (e is KeyUpEvent) return KeyEventResult.ignored;
+  final dir = _dirOf(e.logicalKey);
+  final p = FocusManager.instance.primaryFocus;
+  if (dir == null || p == null || p.context == null) return KeyEventResult.ignored;
+  if (dir == TraversalDirection.up || dir == TraversalDirection.down) {
+    // Our own search: a row it lands in gives back its remembered card, so
+    // ▲ from a list never jumps to (and switches) another tab pill.
+    final row = p.nearestScope;
+    _vertical(area, row != area ? row : null, p, dir == TraversalDirection.down);
+    return KeyEventResult.handled;
+  }
+  if (p.focusInDirection(dir)) return KeyEventResult.handled;
+  if (dir == TraversalDirection.left) onLeftEdge?.call();
+  return KeyEventResult.handled;
+}
+
+/// Focuses the nearest item above / below [from] inside [area], leaving its
+/// own [row] if it is in one; a row it lands in gets its last card back.
+bool _vertical(FocusScopeNode area, FocusScopeNode? row, FocusNode from, bool down) {
+  final Rect r;
+  try {
+    r = from.rect;
+  } catch (_) {
+    return false;
+  }
+  FocusNode? best;
+  var bestScore = double.infinity;
+  for (final n in area.traversalDescendants) {
+    if (n == from || n is FocusScopeNode || n.context == null) continue;
+    if (row != null && row.descendants.contains(n)) continue;
+    final Rect nr;
+    try {
+      nr = n.rect;
+    } catch (_) {
+      continue; // not laid out (yet)
+    }
+    final gap = down ? nr.top - r.bottom : r.top - nr.bottom;
+    if (gap < -2) continue;
+    final score = gap * 3 + (nr.center.dx - r.center.dx).abs();
+    if (score < bestScore) {
+      bestScore = score;
+      best = n;
+    }
+  }
+  if (best == null) return false;
+  final scope = best.nearestScope;
+  final remembered = scope != null && scope != area ? scope.focusedChild : null;
+  (remembered ?? best).requestFocus();
+  return true;
+}
+
+/// The top-left focusable item inside [scope] (reading order), if any.
+FocusNode? tvFirstIn(FocusScopeNode scope, {bool Function(FocusNode)? skip}) {
+  FocusNode? best;
+  Rect? br;
+  for (final n in scope.traversalDescendants) {
+    if (n is FocusScopeNode || n.context == null || (skip?.call(n) ?? false)) continue;
+    final Rect r;
+    try {
+      r = n.rect;
+    } catch (_) {
+      continue;
+    }
+    if (br == null || r.top < br.top - 4 || ((r.top - br.top).abs() <= 4 && r.left < br.left)) {
+      best = n;
+      br = r;
+    }
+  }
+  return best;
+}
+
+/// A horizontal row of cards with its own focus memory (see [tvAreaKey]).
+class TvRow extends StatefulWidget {
+  const TvRow({super.key, required this.child});
+  final Widget child;
+
+  @override
+  State<TvRow> createState() => _TvRowState();
+}
+
+class _TvRowState extends State<TvRow> {
+  final FocusScopeNode _node = FocusScopeNode(debugLabel: 'tvRow');
+
+  @override
+  void dispose() {
+    _node.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => FocusScope(node: _node, child: widget.child);
+}

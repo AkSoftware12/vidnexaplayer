@@ -16,6 +16,8 @@ import '../pages/junk_cleaner_page.dart';
 import '../pages/smart_search_page.dart';
 import '../pages/text_on_photo_page.dart';
 import '../services/gallery_tool_stats.dart';
+import '../../../status_video/status_video_page.dart';
+import '../../../status_video/status_video_strings.dart';
 import 'byte_format.dart';
 import 'photo_index_card.dart';
 
@@ -97,7 +99,13 @@ class _ToolsTabState extends State<ToolsTab> {
             // banner already owns the bottom edge, and stacking a second ad
             // right above it would put two on screen at once.
             SizedBox(height: 16.sp),
-            const HybridAdSlot(templateType: TemplateType.small, padding: EdgeInsets.zero),
+            // No house-ad (cross-promo) fallback here: a promo card between
+            // the two groups read as the tool cards shown a second time.
+            const HybridAdSlot(
+              sequence: [AdKind.native, AdKind.banner],
+              templateType: TemplateType.small,
+              padding: EdgeInsets.zero,
+            ),
             _SectionLabel(text: DeviceStrings.t(lang, 'gallery_tools_create')),
             for (final tool in create) ...[
               _ToolRow(
@@ -172,6 +180,7 @@ class _ToolsTabState extends State<ToolsTab> {
         return (text: DeviceStrings.t(lang, 'gallery_tool_up_to_4x'), muted: false);
 
       case GalleryTool.collage:
+      case GalleryTool.statusVideo:
       case GalleryTool.textOnPhoto:
       case GalleryTool.filters:
         return null;
@@ -209,6 +218,7 @@ class _ToolsTabState extends State<ToolsTab> {
           GalleryTool.junkCleaner => JunkCleanerPage(repository: repository),
           GalleryTool.upscale => EnhancePage(repository: repository),
           GalleryTool.collage => CollagePage(repository: repository),
+          GalleryTool.statusVideo => StatusVideoPicker(repository: repository),
           GalleryTool.textOnPhoto => TextOnPhotoPage(repository: repository),
           GalleryTool.filters => FiltersPage(repository: repository),
         },
@@ -225,6 +235,7 @@ class _ToolsTabState extends State<ToolsTab> {
         GalleryTool.junkCleaner => 'GalleryJunkCleanerScreen',
         GalleryTool.upscale => 'GalleryEnhanceScreen',
         GalleryTool.collage => 'GalleryCollageScreen',
+        GalleryTool.statusVideo => 'GalleryStatusVideoScreen',
         GalleryTool.textOnPhoto => 'GalleryTextOnPhotoScreen',
         GalleryTool.filters => 'GalleryFiltersScreen',
       };
@@ -344,7 +355,7 @@ class _ToolRow extends StatelessWidget {
                     children: [
                       Flexible(
                         child: Text(
-                          DeviceStrings.t(lang, tool.titleKey),
+                          _toolTitle(tool, lang),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(fontFamily: 'Poppins', fontSize: 12.5.sp,
@@ -353,6 +364,13 @@ class _ToolRow extends StatelessWidget {
                           ),
                         ),
                       ),
+                      if (tool == GalleryTool.statusVideo) ...[
+                        SizedBox(width: 6.sp),
+                        _Badge(
+                          text: StatusVideoStrings.t(lang, 'sv_new'),
+                          color: const Color(0xffDC2626),
+                        ),
+                      ],
                       if (!tool.isReady) ...[
                         SizedBox(width: 6.sp),
                         _Badge(
@@ -364,7 +382,7 @@ class _ToolRow extends StatelessWidget {
                   ),
                   SizedBox(height: 2.sp),
                   Text(
-                    DeviceStrings.t(lang, tool.subtitleKey),
+                    _toolSubtitle(tool, lang),
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(fontFamily: 'Poppins', fontSize: 10.sp,
@@ -387,6 +405,15 @@ class _ToolRow extends StatelessWidget {
     );
   }
 }
+
+/// Row texts. Photo → Status video keeps its strings in its own feature.
+String _toolTitle(GalleryTool tool, String lang) => tool == GalleryTool.statusVideo
+    ? StatusVideoStrings.t(lang, 'sv_tool_title')
+    : DeviceStrings.t(lang, tool.titleKey);
+
+String _toolSubtitle(GalleryTool tool, String lang) => tool == GalleryTool.statusVideo
+    ? StatusVideoStrings.t(lang, 'sv_tool_sub')
+    : DeviceStrings.t(lang, tool.subtitleKey);
 
 /// The card both shapes sit on — one place for the colour, radius and shadow.
 class _ToolSurface extends StatelessWidget {
@@ -503,6 +530,10 @@ class _Badge extends StatelessWidget {
     GalleryTool.collage => (
         icon: Icons.dashboard_customize_rounded,
         tint: const Color(0xffDB2777),
+      ),
+    GalleryTool.statusVideo => (
+        icon: Icons.slideshow_rounded,
+        tint: const Color(0xff16A34A),
       ),
     GalleryTool.textOnPhoto => (
         icon: Icons.text_fields_rounded,

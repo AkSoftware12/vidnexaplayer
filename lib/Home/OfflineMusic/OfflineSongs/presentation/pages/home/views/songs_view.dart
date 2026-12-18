@@ -11,6 +11,8 @@ import '../../../../../../../Utils/app_palette.dart';
 import '../../../../../../../NotifyListeners/LanguageProvider/language_provider.dart';
 import '../../../../../../../NotifyListeners/LanguageProvider/music_strings.dart';
 import 'package:videoplayer/ads/ads_manager.dart';
+import '../../../../../../../NotifyListeners/LanguageProvider/feature_strings.dart';
+import '../../../../../../../features/ringtone/ringtone_cutter_page.dart';
 
 /// The Library's "Songs" list: every song on the device, numbered.
 class SongsView extends StatefulWidget {
@@ -229,6 +231,23 @@ void showSongActionsSheet(
               ),
             ),
             tile(Icons.share_rounded, 'music_share', () => _share(song)),
+            if (song.data.isNotEmpty)
+              ListTile(
+                leading: Icon(Icons.content_cut_rounded, color: MusicColors.ink),
+                title: Text(
+                  FeatureStrings.t(lang, 'rt_menu'),
+                  style: TextStyle(fontFamily: 'Poppins', color: MusicColors.ink),
+                ),
+                onTap: () {
+                  Navigator.pop(sheetContext);
+                  openRingtoneCutter(
+                    context,
+                    path: song.data,
+                    title: song.title,
+                    subtitle: song.artist,
+                  );
+                },
+              ),
             const SizedBox(height: 8),
           ],
         ),

@@ -1,3 +1,4 @@
+import 'package:videoplayer/Utils/pm_filter.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:photo_manager/photo_manager.dart';
@@ -71,6 +72,7 @@ class _MediaAlbumsViewState extends State<MediaAlbumsView> {
         // `onlyAll: false` is what gives one entry per on-disk folder rather
         // than a single merged "Recent" bucket.
         onlyAll: false,
+        filterOption: await PmFilter.option(),
       );
 
       // Counting is a separate async call per album, so gather them together

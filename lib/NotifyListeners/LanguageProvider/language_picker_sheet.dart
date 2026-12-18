@@ -13,7 +13,7 @@ import '../../WhatsNew/whats_new.dart';
 /// pick a different language, and only actually switches the app on "Apply"
 /// so browsing the list doesn't change anything until confirmed.
 ///
-/// Used from the drawer, the home app bar (next to voice search) and the
+/// Used from the drawer, the home app bar and the
 /// Profile screen so there is a single place styling/behavior lives.
 void showLanguagePickerSheet(BuildContext context, {bool isDark = false}) {
   final localeProvider = Provider.of<LocaleProvider>(context, listen: false);

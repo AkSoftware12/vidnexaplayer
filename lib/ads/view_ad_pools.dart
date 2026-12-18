@@ -8,6 +8,7 @@ import 'package:flutter/widgets.dart';
 import 'package:google_mobile_ads/google_mobile_ads.dart';
 
 import 'ad_config.dart';
+import 'ad_stats.dart';
 
 const Duration _viewAdExpiry = Duration(hours: 1);
 
@@ -19,9 +20,38 @@ class _Pooled<T extends Ad> {
 }
 
 /// Base pool: buffer bhar ke rakhna, expiry, retry with backoff.
-abstract class _AdPool<T extends Ad> {
+///
+/// Loads on demand: a request goes out only for a slot that is on screen and
+/// waiting ([want]). Nothing is preloaded "just in case": a loaded ad that is
+/// never put on screen is a matched request without an impression, which is
+/// what pulls the show rate down. An ad that arrives after its slot gave up
+/// stays here (up to an hour) for the next slot.
+abstract class AdPool<T extends Ad> {
   final String tag;
-  _AdPool(this.tag);
+  AdPool(this.tag);
+
+  /// Slots on screen waiting for an ad from this pool.
+  int _waiters = 0;
+
+  /// Bumped on every failed load, so a waiting slot can fall back to the
+  /// next format in its sequence instead of waiting out its timeout.
+  final ValueNotifier<int> failures = ValueNotifier<int>(0);
+
+  bool get isBlocked {
+    final b = _blockedUntil;
+    return b != null && DateTime.now().isBefore(b);
+  }
+
+  /// A visible slot needs an ad: load one for it (unless one is ready).
+  void want() {
+    _waiters++;
+    fill();
+  }
+
+  /// The slot got its ad, moved on to another format, or went away.
+  void unwant() {
+    if (_waiters > 0) _waiters--;
+  }
 
   final List<_Pooled<T>> _ready = [];
   int _loading = 0;
@@ -51,9 +81,10 @@ abstract class _AdPool<T extends Ad> {
     _dropExpired();
     final blocked = _blockedUntil;
     if (blocked != null && DateTime.now().isBefore(blocked)) return;
-    while (_ready.length + _loading < target) {
+    while (_ready.length + _loading < target + _waiters) {
       _loading++;
       Ads.log(tag, 'Request');
+      AdStats.request(tag);
       var settled = false;
       loadOne((ad) {
         // Banners auto-refresh and call onAdLoaded again for the same ad;
@@ -72,20 +103,18 @@ abstract class _AdPool<T extends Ad> {
         _loading--;
         _failStreak++;
         _scheduleRetry();
+        failures.value++;
       });
     }
   }
 
   /// Ready ad do (ya null). Ad ab caller ka hai; wahi dispose karega.
+  /// Never triggers a load by itself: only [want] does.
   T? take() {
     _dropExpired();
-    if (_ready.isEmpty) {
-      fill();
-      return null;
-    }
+    if (_ready.isEmpty) return null;
     final p = _ready.removeAt(0);
     available.value = _ready.length;
-    if (_ready.length <= prefetchThreshold) fill();
     return p.ad;
   }
 
@@ -141,7 +170,7 @@ abstract class _AdPool<T extends Ad> {
 // ============================================================================
 // NATIVE
 // ============================================================================
-class NativeAdPool extends _AdPool<NativeAd> {
+class NativeAdPool extends AdPool<NativeAd> {
   NativeAdPool._(this.type) : super('Native/${type.name}');
 
   static final Map<TemplateType, NativeAdPool> _pools = {};
@@ -175,9 +204,13 @@ class NativeAdPool extends _AdPool<NativeAd> {
       nativeTemplateStyle: styleBuilder(type),
       nativeAdOptions: NativeAdOptions(videoOptions: VideoOptions(startMuted: true)),
       listener: NativeAdListener(
-        onAdLoaded: (ad) => onLoaded(ad as NativeAd),
+        onAdLoaded: (ad) {
+          AdStats.loaded(tag, ad);
+          onLoaded(ad as NativeAd);
+        },
+        onAdImpression: (_) => AdStats.impression(tag),
         onAdFailedToLoad: (ad, error) {
-          Ads.log(tag, 'Failed: ${error.message}');
+          AdStats.failed(tag, error);
           ad.dispose();
           onFailed();
         },
@@ -190,7 +223,7 @@ class NativeAdPool extends _AdPool<NativeAd> {
 // ============================================================================
 // BANNER (adaptive)
 // ============================================================================
-class BannerAdPool extends _AdPool<BannerAd> {
+class BannerAdPool extends AdPool<BannerAd> {
   BannerAdPool._() : super('Banner');
   static final BannerAdPool instance = BannerAdPool._();
 
@@ -215,14 +248,24 @@ class BannerAdPool extends _AdPool<BannerAd> {
   @override
   void loadOne(void Function(BannerAd ad) onLoaded, void Function() onFailed) {
     _resolveSize().then((size) {
+      var firstLoad = true;
       BannerAd(
         adUnitId: Ads.config.bannerUnitId,
         size: size,
         request: Ads.request(),
         listener: BannerAdListener(
-          onAdLoaded: (ad) => onLoaded(ad as BannerAd),
+          onAdLoaded: (ad) {
+            // Also fires on each console-driven refresh of an on-screen
+            // banner. The console counts every refresh as a request of its
+            // own, so count it here too (the first load was counted in fill).
+            if (!firstLoad) AdStats.request(tag);
+            firstLoad = false;
+            AdStats.loaded(tag, ad);
+            onLoaded(ad as BannerAd);
+          },
+          onAdImpression: (_) => AdStats.impression(tag),
           onAdFailedToLoad: (ad, error) {
-            Ads.log(tag, 'Failed: ${error.message}');
+            AdStats.failed(tag, error);
             ad.dispose();
             onFailed();
           },
@@ -235,11 +278,17 @@ class BannerAdPool extends _AdPool<BannerAd> {
 
 /// Sab view-ad pools ek saath.
 class ViewAdPools {
-  /// Jo native size app mein sabse pehle dikhta hai, sirf wahi preload karo
-  /// (zyada pools = zyada requests). Baaki size pehli baar take() par bharega.
+  /// Loads only what the buffer targets ask for, which are 0 now (see
+  /// [AdConfig.nativeBufferTarget]): slots request their own ad via [AdPool.want]
+  /// once they are on screen.
   static void fillAll({List<TemplateType> nativeTypes = const [TemplateType.medium]}) {
     for (final t in nativeTypes) {
-      NativeAdPool.of(t).fill();
+      NativeAdPool.of(t);
+    }
+    // Also serves slots that went on screen before the SDK was ready: they
+    // registered via want(), but fill() refused to load until now.
+    for (final p in NativeAdPool.all) {
+      p.fill();
     }
     BannerAdPool.instance.fill();
   }

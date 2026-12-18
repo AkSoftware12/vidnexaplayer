@@ -72,15 +72,15 @@ class AdConfig {
   // ---------- Native pool ----------
   // Ek spare native: agli screen ko turant mile. 2 rakhne par session ke
   // end mein 2 natives bina dikhe pade rehte the.
-  int nativeBufferTarget = 1;
+  int nativeBufferTarget = 0; // 0 = no spare: slots load on screen (show rate)
   int nativeMaxBuffer = 3;
   int nativePrefetchThreshold = 0; // pool khali ho tabhi refill
-  int nativeWaitMs = 4000; // itni der native na mile to agla AdKind
+  int nativeWaitMs = 8000; // on-demand load (+ one fallback) before the slot gives up
   int feedStartPosition = 2; // list mein pehla ad kis index par
   int feedInterval = 6; // phir har kitne items baad
 
   // ---------- Banner ----------
-  int bannerBufferSize = 1; // next screen's bottom bar finds one ready
+  int bannerBufferSize = 0; // 0 = no spare: banners load once on screen
   int bannerMaxRetry = 3;
 
   // ---------- Fallback order (pehli app jaisa) ----------

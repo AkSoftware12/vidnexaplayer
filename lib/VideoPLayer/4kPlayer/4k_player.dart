@@ -32,6 +32,7 @@ import '../clean_title.dart';
 import '../custom_video_appBar.dart';
 import '../Resume/playback_position_store.dart';
 import '../safe_player_dispose.dart';
+import '../live_video_players.dart';
 import 'Extras/audio_export_sheet.dart';
 import 'Extras/clip_page.dart';
 import 'Extras/media_info_sheet.dart';
@@ -46,6 +47,13 @@ import 'PopupPlayer/Speed/speed.dart';
 import 'PopupPlayer/Volume/volume.dart';
 import '../../features/cast/cast_controller.dart';
 import '../../features/cast/cast_widgets.dart';
+import '../../features/air_gesture/air_gesture_service.dart';
+import '../../features/air_gesture/air_gesture_ui.dart';
+import '../../features/audio_lang/audio_language.dart';
+import '../../features/audio_lang/audio_language_sheet.dart';
+import '../../features/learning/learning_controller.dart';
+import '../../features/learning/learning_panel.dart';
+import '../../features/ringtone/ringtone_cutter_page.dart';
 import '../../features/recap/recap_log.dart';
 import '../../features/recap/recap_stats.dart';
 import '../../features/sleep/sleep_watch.dart';
@@ -55,6 +63,14 @@ import '../../features/kids/kids_player_page.dart';
 import '../../features/wallpaper/wallpaper_page.dart';
 import '../../features/tools/tool_launch.dart';
 import '../../features/tools/tool_strings.dart';
+import '../../features/series/episode_parser.dart';
+import '../../features/series/next_episode_card.dart';
+import '../../features/tv/tv_mode.dart';
+import '../../features/tv/tv_player_remote.dart';
+import '../../features/tv/tv_prefs.dart';
+import '../../NotifyListeners/LanguageProvider/feature_strings.dart';
+import '../Resume/watch_history.dart';
+import '../../features/eye_comfort/eye_comfort.dart';
 
 final globalPlayPause = PlayPauseSync();
 
@@ -77,10 +93,19 @@ class FullScreenVideoPlayerFixed extends StatefulWidget {
   /// out into the app is the first moment one may appear.
   final bool openedFromOtherApp;
 
+  /// The list is one series in episode order: when an episode ends, a
+  /// 5-second "next episode" card comes up instead of jumping straight on.
+  final bool seriesMode;
+
   /// Kids Mode: the same player with only play/pause, ±seek, volume (kept
   /// under the parent's cap) and full screen; watching time is counted and
   /// playback stops gently when today's time is used up.
   final bool kidsMode;
+
+  /// Opened from the home-screen Continue widget: resume at the saved
+  /// position without the "Resume?" dialog.
+  final bool resumeWithoutAsking;
+
   const FullScreenVideoPlayerFixed({
     super.key,
     this.videos = const [],
@@ -89,7 +114,9 @@ class FullScreenVideoPlayerFixed extends StatefulWidget {
     this.externalPlayer,
     this.externalController,
     this.openedFromOtherApp = false,
+    this.seriesMode = false,
     this.kidsMode = false,
+    this.resumeWithoutAsking = false,
   });
 
   @override
@@ -218,6 +245,23 @@ class _FullScreenVideoPlayerSystemVolumeState
   int? _coordinatorToken;
   StreamSubscription<bool>? _completedSub; // ✅ store to cancel later
 
+  // New features: Learning Mode, Air Gesture, per-video audio language and
+  // the next-episode card.
+  late final LearningController _learning;
+  final GlobalKey _learningKey = GlobalKey();
+  bool _learningOn = false;
+  VoidCallback? _airDetach;
+  StreamSubscription<Tracks>? _tracksSub;
+
+  /// The per-video / preferred audio language was applied for this file.
+  bool _audioChoiceApplied = false;
+
+  /// Index the next-episode card will play, while it is up.
+  int? _nextEpisodeIndex;
+
+  /// TV: "next episode in N s" before an episode ends (see TvNextUp).
+  final TvNextUp _tvNext = TvNextUp();
+
   // ---------------------------------------------------------------
   // Resume support: remember where the user left each video and offer
   // to continue from there the next time it is opened.
@@ -329,6 +373,161 @@ class _FullScreenVideoPlayerSystemVolumeState
       // Unknown property on this build — playback must still go ahead.
       debugPrint('audio-channels=stereo failed: $e');
     }
+    // Settings → preferred audio language: mpv picks that track on open.
+    await AudioLangPrefs.instance.ensureLoaded();
+    final alang = AudioLangPrefs.instance.alang;
+    if (alang != null) {
+      try {
+        await p.setProperty('alang', alang);
+      } catch (e) {
+        debugPrint('alang=$alang failed: $e');
+      }
+    }
+    // TV Settings → subtitle language.
+    if (TvMode.isTv) await tvApplySubtitleLanguage(p);
+  }
+
+  /// Puts back the audio language picked for this video before, once its
+  /// tracks are known; and remembers that it has more than one.
+  Future<void> _applyAudioChoice() async {
+    final key = _resumeKey;
+    if (key == null || _hasUrl && !_hasLocalList) return;
+    final List<AudioTrack> tracks;
+    try {
+      tracks = realAudioTracks(_player);
+    } catch (_) {
+      return;
+    }
+    final real = tracks.where((t) => !t.uri).toList();
+    if (real.length < 2) return;
+    final langs = real.map((t) => languageOfTrack(t)?.code).toSet();
+    if (langs.length > 1 || langs.contains(null)) {
+      unawaited(AudioLangPrefs.instance.markDual(key));
+    }
+    if (_audioChoiceApplied) return;
+    _audioChoiceApplied = true;
+    final choice = AudioLangPrefs.instance.choiceFor(key);
+    if (choice == null) return; // mpv's `alang` already chose the preferred one
+    AudioTrack? pick;
+    final lang = choice['lang'] as String?;
+    if (lang != null) {
+      for (final t in real) {
+        if (languageOfTrack(t)?.code == lang) {
+          pick = t;
+          break;
+        }
+      }
+    }
+    final i = choice['i'];
+    if (pick == null && i is int && i >= 0 && i < real.length) pick = real[i];
+    if (pick == null || pick.id == _player.state.track.audio.id) return;
+    try {
+      await _player.setAudioTrack(pick);
+    } catch (_) {}
+  }
+
+  Future<void> _onAirAction(AirAction a) async {
+    if (!mounted) return;
+    try {
+      switch (a) {
+        case AirAction.playPause:
+          await _togglePlayPause();
+        case AirAction.pause:
+          await _player.pause();
+        case AirAction.next:
+          if (_canNext) await _playNext();
+        case AirAction.previous:
+          if (_canPrev) await _playPrevious();
+        case AirAction.back10:
+          await _seekBy(const Duration(seconds: -10));
+        case AirAction.forward10:
+          await _seekBy(const Duration(seconds: 10));
+        case AirAction.none:
+          break;
+      }
+    } catch (_) {}
+  }
+
+  // ---------------- Learning Mode ----------------
+
+  Future<void> _toggleLearning() async {
+    final on = !_learningOn;
+    setState(() => _learningOn = on);
+    await _learning.setEnabled(on, videoKey: _resumeKey, videoPath: _currentFilePath);
+    if (on && mounted) {
+      final has = !{'no', 'auto'}.contains(_player.state.track.subtitle.id);
+      if (!has && _extras.subtitleTracks.isNotEmpty) {
+        // Pick the first subtitle so there is a line to learn from.
+        await _extras.selectSubtitle(_extras.subtitleTracks.first);
+      }
+      _toast(FeatureStrings.t(_lang, 'learn_tip'));
+    }
+  }
+
+  /// The Learning Mode strip, positioned. Portrait: the empty band above the
+  /// video (never on the controls, never moving). Landscape: above the
+  /// bottom bar while it shows.
+  Widget _learningStrip(bool landscape) {
+    final panel = Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 680),
+        // Taps and drags on the strip stay in it: they must not toggle the
+        // controls, seek, or start the 2× hold underneath.
+        key: _learningKey,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () {},
+          onDoubleTap: () {},
+          onLongPress: () {},
+          child: LearningPanel(
+            controller: _learning,
+            onClose: _toggleLearning,
+            onPickSubtitle: _openSubtitlesForLearning,
+          ),
+        ),
+      ),
+    );
+    if (!landscape) {
+      return Positioned(left: 0, right: 0, top: 40.sp + 64, child: panel);
+    }
+    return AnimatedPositioned(
+      duration: const Duration(milliseconds: 200),
+      curve: Curves.easeOut,
+      left: 0,
+      right: 0,
+      bottom: _controlsVisible ? 112 : 14,
+      child: panel,
+    );
+  }
+
+  void _openSubtitlesForLearning() {
+    showSubtitlesSheet(context, _extras, _t, toast: (m) {
+      _toast(m);
+      final path = _extras.lastSubtitleFile;
+      if (path != null) unawaited(_learning.onSubtitleFileLoaded(path));
+    });
+  }
+
+  // ---------------- Series: next episode ----------------
+
+  EpisodeInfo? _episodeAt(int i) {
+    if (i < 0 || i >= widget.videos.length) return null;
+    final a = widget.videos[i];
+    return EpisodeParser.parse(a.title ?? '', folder: null);
+  }
+
+  /// Title for a ringtone cut from this video: its name without extension.
+  String _ringtoneTitle(String path) {
+    final raw = _hasLocalList ? (widget.videos[_currentIndex].title ?? '') : path.split('/').last;
+    final dot = raw.lastIndexOf('.');
+    return dot > 0 ? raw.substring(0, dot) : raw;
+  }
+
+  void _playNextEpisodeNow() {
+    final next = _nextEpisodeIndex;
+    if (next == null) return;
+    setState(() => _nextEpisodeIndex = null);
+    unawaited(_playIndex(next));
   }
 
   /// mpv clamps `volume` to `volume-max` (default 130), so the ceiling has to
@@ -552,7 +751,7 @@ class _FullScreenVideoPlayerSystemVolumeState
         }
       });
     } else {
-      _player = Player();
+      _player = LiveVideoPlayers.track(Player());
       _controller = VideoController(_player);
       _ownsPlayer = true; // ✅ we created it -> safe to dispose
 
@@ -574,6 +773,32 @@ class _FullScreenVideoPlayerSystemVolumeState
 
     // Sleep timer, play mode, A-B repeat, sync, mirror, decoder, tracks.
     _extras = VideoExtras(_player)..addListener(_onExtrasChanged);
+    if (TvMode.isTv) {
+      // TV Settings: sleep timer, Night mode and volume boost for every video.
+      tvStartDefaultSleep(_extras);
+      _nightMode = TvPrefs.instance.night.value;
+      _volumeBoost = TvPrefs.instance.boost.value.toDouble().clamp(100.0, _maxBoost);
+      _tvNext.addListener(_onExtrasChanged);
+    }
+    _learning = LearningController(_player)..addListener(_onExtrasChanged);
+
+    // Per-video audio language (else the preferred one) once the tracks of
+    // a newly opened file are known; and the "Dual" badge for the lists.
+    _tracksSub = _player.stream.tracks.listen((_) => _applyAudioChoice());
+    unawaited(AudioLangPrefs.instance.ensureLoaded());
+    unawaited(WatchHistory.ensureLoaded());
+
+    // Air Gesture: only this screen, only while it is open.
+    // (Not on a TV: no sensors, and the spec hides Air Gesture there.)
+    _airDetach = TvMode.isTv ? null : AirGestureService.instance.attach(AirGestureHandler(
+      onAction: _onAirAction,
+      onResume: () async {
+        try {
+          await _player.play();
+        } catch (_) {}
+      },
+    ));
+
     // Seek step and hold-for-2× setting (Player settings in the sheet).
     VideoPlayerPrefs.instance.ensureLoaded();
     VideoPlayerPrefs.instance.seekSeconds.addListener(_onExtrasChanged);
@@ -586,6 +811,8 @@ class _FullScreenVideoPlayerSystemVolumeState
       if (!mounted) return;
       await _initVolumeBoost();
       await _bindEqualizer();
+      // TV Settings → Night mode: on from the start.
+      if (_nightMode && mounted) await _pushExtraFilters();
     });
 
     // Initialise brightness.
@@ -639,6 +866,14 @@ class _FullScreenVideoPlayerSystemVolumeState
       });
       // Keep the resume point fresh (throttled inside).
       _persistPosition();
+      final key = _resumeKey;
+      if (key != null && _hasLocalList) {
+        WatchHistory.updateProgress(key, position, _player.state.duration);
+      }
+      if (TvMode.isTv && widget.seriesMode && _hasLocalList && _extras.mode == VideoPlayMode.inOrder) {
+        _tvNext.onPosition(position, _player.state.duration,
+            _extras.nextAfterEnd(_currentIndex, widget.videos.length));
+      }
     });
 
     // ✅ Listen to duration changes (with safe fallback)
@@ -670,6 +905,7 @@ class _FullScreenVideoPlayerSystemVolumeState
       if (finishedKey != null) {
         _lastPersistedPosition = Duration.zero;
         await PlaybackPositionStore.clear(finishedKey);
+        if (_hasLocalList) unawaited(WatchHistory.markFinished(finishedKey));
       }
 
       if (!_hasLocalList) {
@@ -680,6 +916,25 @@ class _FullScreenVideoPlayerSystemVolumeState
       // Play mode decides what follows (in order / repeat all / shuffle).
       // Repeat one never gets here: mpv loops the file itself.
       final next = _extras.nextAfterEnd(_currentIndex, widget.videos.length);
+      // A series: the next episode after a 5-second card (Cancel stays).
+      if (widget.seriesMode && next != null && _extras.mode == VideoPlayMode.inOrder) {
+        if (TvMode.isTv) {
+          // TV: the card counted down before the end; Back cancelled it, or
+          // Settings turned it off.
+          final go = _tvNext.go;
+          _tvNext.reset();
+          if (go) {
+            await _playIndex(next);
+          } else {
+            await _player.pause();
+            if (mounted) setState(() => _controlsVisible = true);
+          }
+          return;
+        }
+        await _player.pause();
+        if (mounted) setState(() => _nextEpisodeIndex = next);
+        return;
+      }
       if (next == null) {
         // End of the playlist — just stop. (The old code toggled a `_showLogo`
         // flag that nothing ever rendered, then waited 5 s and set it again.)
@@ -699,11 +954,15 @@ class _FullScreenVideoPlayerSystemVolumeState
       _hideBottomBar();
     });
 
-    // Default portrait
-    SystemChrome.setPreferredOrientations([
-      DeviceOrientation.portraitUp,
-      DeviceOrientation.portraitDown,
-    ]);
+    // Default portrait (a TV is always landscape: never ask it to rotate).
+    if (!TvMode.isTv) {
+      SystemChrome.setPreferredOrientations([
+        DeviceOrientation.portraitUp,
+        DeviceOrientation.portraitDown,
+      ]);
+    } else {
+      FocusManager.instance.addListener(_tvFocusGuard);
+    }
 
     // The music player and this one are separate engines; mpv's OpenSL ES
     // output never requests audio focus, so without this hand-off both would
@@ -797,6 +1056,7 @@ class _FullScreenVideoPlayerSystemVolumeState
       await _restoreGainAfterOpen();
       // A-B points and subtitle sync belong to the previous file.
       await _extras.onNewMedia();
+      await _learning.onNewMedia(videoKey: _resumeKey);
       // Same as the local path: decide first, then start.
       await _offerResumeIfAny();
       if (!mounted) return;
@@ -834,10 +1094,162 @@ class _FullScreenVideoPlayerSystemVolumeState
     const duration = Duration(seconds: 5);
     _hideTimer = Timer(duration, () {
       if (mounted && !_isLocked) {
+        // TV: never take the controls away under an open popup — Back must
+        // find the button that opened it.
+        if (TvMode.isTv && !(ModalRoute.of(context)?.isCurrent ?? true)) {
+          _startHideTimer();
+          return;
+        }
         setState(() => _controlsVisible = false);
+        // The focused button just went away: the remote goes back to
+        // driving the video itself (not while a sheet or dialog is open).
+        if (TvMode.isTv && (ModalRoute.of(context)?.isCurrent ?? false)) {
+          _tvRoot.requestFocus();
+        }
       }
     });
   }
+
+  // ---------------------------------------------------------------
+  // Android TV: the same player, driven by the remote.
+  //   Controls hidden: any key (OK or an arrow) only brings them back,
+  //   with focus on the big ▶ — it never seeks or pauses.
+  //   Controls up: arrows move between buttons (◀ ▶ along the bottom row,
+  //   ▲ to the seek bar, where ◀ ▶ seek, then to the side and top
+  //   buttons), OK presses one. They hide after 5 s.
+  //   Back: hides the controls first, then leaves.
+  //   Media keys (play/pause, ⏪ ⏩, ⏮ ⏭) work at any time.
+  // ---------------------------------------------------------------
+
+  final FocusNode _tvRoot = FocusNode(debugLabel: 'tvVideoRoot');
+
+  /// The big play/pause button: where focus lands when the controls open.
+  final FocusNode _tvPlayNode = FocusNode(debugLabel: 'tvVideoPlay');
+
+  /// Key repeats while ◀ / ▶ is held, to grow the step.
+  int _tvHeld = 0;
+
+  /// Shows the controls (or keeps them up) for another few seconds.
+  void _tvShowControls({bool focusPlay = false}) {
+    if (!_controlsVisible) setState(() => _controlsVisible = true);
+    _startHideTimer();
+    if (focusPlay) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _controlsVisible) _tvPlayNode.requestFocus();
+      });
+    }
+  }
+
+  /// TV: moving a mouse / air remote brings the controls back too.
+  Widget _tvHover(Widget child) =>
+      TvMode.isTv ? MouseRegion(onHover: (_) => _tvShowControls(), child: child) : child;
+
+  /// Hides the controls and gives the remote back to the video.
+  void _tvHideControls() {
+    _hideTimer?.cancel();
+    setState(() => _controlsVisible = false);
+    _tvRoot.requestFocus();
+  }
+
+  /// Focus left this screen's widgets (a focused button was removed, a
+  /// sheet closed onto nothing): hand it back to the video, or the remote
+  /// would stop doing anything.
+  void _tvFocusGuard() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final route = ModalRoute.of(context);
+      if (route == null || !route.isCurrent) return;
+      final primary = FocusManager.instance.primaryFocus;
+      if (primary == null || (primary is FocusScopeNode && _tvRoot.ancestors.contains(primary))) {
+        _tvRoot.requestFocus();
+      }
+    });
+  }
+
+  KeyEventResult _onTvKey(FocusNode node, KeyEvent e) {
+    if (!TvMode.isTv) return KeyEventResult.ignored;
+    final k = e.logicalKey;
+    if (e is KeyUpEvent) {
+      if (k == LogicalKeyboardKey.arrowLeft || k == LogicalKeyboardKey.arrowRight ||
+          k == LogicalKeyboardKey.mediaRewind || k == LogicalKeyboardKey.mediaFastForward) {
+        _tvHeld = 0;
+      }
+      return KeyEventResult.ignored;
+    }
+    final repeat = e is KeyRepeatEvent;
+    _sleep?.activity(); // a key press: someone is awake
+
+    // Media keys: always, wherever focus is.
+    if (k == LogicalKeyboardKey.mediaPlayPause) {
+      if (!repeat) unawaited(_togglePlayPause());
+      _tvShowControls();
+      return KeyEventResult.handled;
+    }
+    if (k == LogicalKeyboardKey.mediaPlay || k == LogicalKeyboardKey.mediaPause) {
+      if (!repeat) {
+        unawaited(k == LogicalKeyboardKey.mediaPlay ? _player.play() : _player.pause());
+      }
+      _tvShowControls();
+      return KeyEventResult.handled;
+    }
+    if (k == LogicalKeyboardKey.mediaTrackNext || k == LogicalKeyboardKey.mediaTrackPrevious) {
+      if (!repeat) {
+        if (k == LogicalKeyboardKey.mediaTrackNext && _canNext) unawaited(_playNext());
+        if (k == LogicalKeyboardKey.mediaTrackPrevious && _canPrev) unawaited(_playPrevious());
+      }
+      return KeyEventResult.handled;
+    }
+    final mediaSeek = k == LogicalKeyboardKey.mediaRewind || k == LogicalKeyboardKey.mediaFastForward;
+
+    final isSelect = k == LogicalKeyboardKey.select || k == LogicalKeyboardKey.enter ||
+        k == LogicalKeyboardKey.numpadEnter || k == LogicalKeyboardKey.gameButtonA;
+    final isArrow = k == LogicalKeyboardKey.arrowLeft || k == LogicalKeyboardKey.arrowRight ||
+        k == LogicalKeyboardKey.arrowUp || k == LogicalKeyboardKey.arrowDown;
+    // Controls up and a control focused: the arrows move between controls
+    // and OK presses it (the app's shortcuts do that).
+    if (_controlsVisible && !node.hasPrimaryFocus && !mediaSeek) {
+      _startHideTimer(); // still in use: keep them up
+      return KeyEventResult.ignored;
+    }
+    // Skip Intro or the next-episode card holds focus over the video: OK
+    // presses it.
+    if (isSelect && !node.hasPrimaryFocus) return KeyEventResult.ignored;
+    if (mediaSeek) {
+      // Held: the step grows to 30 s after about a second of repeats.
+      _tvHeld = repeat ? _tvHeld + 1 : 0;
+      final base = VideoPlayerPrefs.instance.seekSeconds.value;
+      final step = _tvHeld > 8 ? 30 : base;
+      unawaited(_seekBy(Duration(seconds: k == LogicalKeyboardKey.mediaRewind ? -step : step)));
+      _tvShowControls();
+      return KeyEventResult.handled;
+    }
+    if (isSelect || isArrow || k == LogicalKeyboardKey.contextMenu || k == LogicalKeyboardKey.info) {
+      // The first press only brings the controls back, focus on ▶.
+      if (!repeat) _tvShowControls(focusPlay: true);
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
+  /// A tap on the player. Taps that land on the Learning Mode strip belong
+  /// to it and never toggle the controls.
+  bool _onLearningStrip(Offset global) {
+    final box = _learningKey.currentContext?.findRenderObject();
+    if (!_learningOn || box is! RenderBox || !box.hasSize) return false;
+    return (Offset.zero & box.size).contains(box.globalToLocal(global));
+  }
+
+  void _onScreenTapAt(Offset global) {
+    if (_onLearningStrip(global)) return;
+    _onScreenTap();
+  }
+
+  /// A drag that began on the Learning strip (scrolling its chips) must not
+  /// seek or change volume / brightness.
+  bool _gestureOnStrip = false;
+
+  /// Screen size when [didChangeDependencies] last showed the controls.
+  Size? _lastDepsSize;
 
   void _onScreenTap() {
     if (_isLocked) {
@@ -870,6 +1282,8 @@ class _FullScreenVideoPlayerSystemVolumeState
     // ✅ RECENT ADD (AssetEntity.id save)
     try {
       final id = widget.videos[_currentIndex].id;
+      // USB files (TV) are not in the gallery the phone lists read from.
+      if (id.startsWith(usbAssetPrefix)) throw StateError('usb');
       Provider.of<VideoProvider>(
         context,
         listen: false,
@@ -880,6 +1294,10 @@ class _FullScreenVideoPlayerSystemVolumeState
     RecapLog.video.stop(); // a new video is a new Recap session
     _recapFolder = null;
     _lastPersistedPosition = Duration.zero;
+    _audioChoiceApplied = false;
+    _nextEpisodeIndex = null;
+    _tvNext.reset();
+    unawaited(WatchHistory.markOpened(_resumeKey!));
 
     final file = await widget.videos[_currentIndex].fileOrNull;
     _recapFolder = file == null ? null : bucketIdOf(file.parent.path);
@@ -898,6 +1316,7 @@ class _FullScreenVideoPlayerSystemVolumeState
         await _restoreGainAfterOpen();
       // A-B points and subtitle sync belong to the previous file.
       await _extras.onNewMedia();
+      await _learning.onNewMedia(videoKey: _resumeKey, videoPath: file.path);
         await Future.delayed(const Duration(milliseconds: 100));
         // Ask before playing, so the video doesn't start from 0:00 behind the
         // dialog and then jump.
@@ -979,6 +1398,28 @@ class _FullScreenVideoPlayerSystemVolumeState
     if (duration > Duration.zero &&
         saved >= duration - PlaybackPositionStore.endThreshold) {
       await PlaybackPositionStore.clear(key);
+      return;
+    }
+
+    // Home-screen Continue widget: straight back to where it was left.
+    if (widget.resumeWithoutAsking) {
+      try {
+        await _player.seek(saved);
+      } catch (_) {}
+      return;
+    }
+
+    // TV Settings → "Continue where you left off": no question asked, so
+    // one OK on the Home card plays on (off: always from the start).
+    if (TvMode.isTv) {
+      if (TvPrefs.instance.resume.value) {
+        try {
+          await _player.seek(saved);
+        } catch (_) {}
+      } else {
+        await PlaybackPositionStore.clear(key);
+        _lastPersistedPosition = Duration.zero;
+      }
       return;
     }
 
@@ -1071,6 +1512,8 @@ class _FullScreenVideoPlayerSystemVolumeState
             ),
           ),
           TextButton(
+            // TV: "Resume" is focused, so one OK continues.
+            autofocus: TvMode.isTv,
             onPressed: () => Navigator.pop(ctx, true),
             child: Text(
               _t('resume_action'),
@@ -1458,6 +1901,11 @@ class _FullScreenVideoPlayerSystemVolumeState
   }
 
   void _toggleLock() {
+    // A remote could never unlock it again.
+    if (TvMode.isTv) {
+      tvNotOnTv(context);
+      return;
+    }
     setState(() => _isLocked = !_isLocked);
 
     if (_isLocked) {
@@ -1974,6 +2422,10 @@ class _FullScreenVideoPlayerSystemVolumeState
   }
 
   void _toggleOrientation() {
+    if (TvMode.isTv) {
+      tvNotOnTv(context); // a TV screen does not rotate
+      return;
+    }
     setState(() => _isLandscapeMode = !_isLandscapeMode);
     if (_isLandscapeMode) {
       SystemChrome.setPreferredOrientations([
@@ -2048,6 +2500,8 @@ class _FullScreenVideoPlayerSystemVolumeState
 
   void _onScaleStart(ScaleStartDetails details) {
     if (_isLocked) return;
+    _gestureOnStrip = _onLearningStrip(details.focalPoint);
+    if (_gestureOnStrip) return;
 
     if (details.pointerCount >= 2) {
       _isZooming = true;
@@ -2062,6 +2516,7 @@ class _FullScreenVideoPlayerSystemVolumeState
 
   Future<void> _onScaleUpdate(ScaleUpdateDetails details) async {
     if (_isLocked) return;
+    if (_gestureOnStrip) return;
 
     // ---------- 2 FINGER ZOOM ----------
     if (details.pointerCount >= 2) {
@@ -2111,6 +2566,10 @@ class _FullScreenVideoPlayerSystemVolumeState
   }
 
   void _onScaleEnd(ScaleEndDetails details) {
+    if (_gestureOnStrip) {
+      _gestureOnStrip = false;
+      return;
+    }
     if (_isZooming) {
       _isZooming = false;
       // Nothing to commit: _abortPan() already cleared the pan state when the
@@ -2421,6 +2880,10 @@ class _FullScreenVideoPlayerSystemVolumeState
   /// the floating window becomes responsible for it. The boost gain travels
   /// with it too, since it lives on the player itself.
   void _moveToFloating() {
+    if (TvMode.isTv) {
+      tvNotOnTv(context);
+      return;
+    }
     if (!_hasLocalList) return;
     if (FloatingVideoManager.isActive) return;
 
@@ -2485,6 +2948,14 @@ class _FullScreenVideoPlayerSystemVolumeState
     _extras
       ..removeListener(_onExtrasChanged)
       ..dispose();
+    _tracksSub?.cancel();
+    _airDetach?.call();
+    _airDetach = null;
+    // Before the player goes: it unobserves mpv properties on a live context.
+    if (!_ownsPlayer) _learning.restoreMpvState();
+    _learning
+      ..removeListener(_onExtrasChanged)
+      ..dispose();
     VideoPlayerPrefs.instance.seekSeconds.removeListener(_onExtrasChanged);
 
     _hideTimer?.cancel();
@@ -2543,7 +3014,14 @@ class _FullScreenVideoPlayerSystemVolumeState
     // at whatever the swipe gesture set.
     ScreenBrightness().resetApplicationScreenBrightness().catchError((Object _) {});
 
-    SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
+    if (TvMode.isTv) {
+      FocusManager.instance.removeListener(_tvFocusGuard);
+    } else {
+      SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
+    }
+    _tvRoot.dispose();
+    _tvPlayNode.dispose();
+    _tvNext.dispose();
 
     super.dispose();
   }
@@ -2555,6 +3033,13 @@ class _FullScreenVideoPlayerSystemVolumeState
     // Fires on MediaQuery changes too (e.g. rotation), where the rendered
     // video box changes and a previously valid offset may now be out of range.
     _clampOffset();
+
+    // Controls come back only when the screen itself changed (first frame,
+    // rotation). Other inherited changes fire this too — even a tap on the
+    // Learning strip did — and must not pop the controls up.
+    final size = MediaQuery.sizeOf(context);
+    if (size == _lastDepsSize) return;
+    _lastDepsSize = size;
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return; // guard: this fires after dispose otherwise
@@ -2731,10 +3216,12 @@ class _FullScreenVideoPlayerSystemVolumeState
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       _vxSection(_t('player_quick_actions'), [
-                        _vxTile(Icons.camera_alt_outlined, _t('player_action_screenshot'),
-                            close(_takeScreenshot)),
-                        _vxTile(Icons.screen_rotation_rounded, _t('player_action_rotate'),
-                            close(_toggleOrientation)),
+                        if (tvShowPlayerButton)
+                          _vxTile(Icons.camera_alt_outlined, _t('player_action_screenshot'),
+                              close(_takeScreenshot)),
+                        if (tvShowPlayerButton)
+                          _vxTile(Icons.screen_rotation_rounded, _t('player_action_rotate'),
+                              close(_toggleOrientation)),
                         _vxTile(Icons.headphones_rounded,
                             _audioOnly ? _t('player_action_video_on') : _t('player_action_audio_only'),
                             keep(_toggleAudioOnly),
@@ -2750,8 +3237,12 @@ class _FullScreenVideoPlayerSystemVolumeState
                             active: _isBoosting),
                         _vxTile(Icons.speed_rounded, _t('player_action_speed'), close(_openSpeedDialog),
                             active: _playbackRate != 1.0),
-                        _vxTile(Icons.picture_in_picture_alt_outlined, _t('player_action_pip'),
-                            _hasLocalList ? close(_moveToFloating) : null),
+                        if (tvShowPlayerButton)
+                          _vxTile(Icons.picture_in_picture_alt_outlined, _t('player_action_pip'),
+                              _hasLocalList ? close(_moveToFloating) : null),
+                        _vxTile(Icons.visibility_outlined, EyeComfortStrings.t(_lang, 'ec_tile'),
+                            close(EyeComfort.instance.toggle),
+                            active: EyeComfort.instance.on.value, isNew: true),
                       ]),
                       _vxSection(_t('x_save_share'), badge: _t('x_new'), [
                         _vxTile(Icons.bookmark_border_rounded, _t('x_bookmark'),
@@ -2773,12 +3264,27 @@ class _FullScreenVideoPlayerSystemVolumeState
                                     partEnd: x.pointB))
                                 : null,
                             isNew: true),
+                        // A TV has no ringtone or live wallpaper.
+                        if (!TvMode.isTv)
+                        _vxTile(Icons.ring_volume_outlined, FeatureStrings.t(_lang, 'rt_from_video'),
+                            hasFile
+                                ? close(() async {
+                                    await _player.pause();
+                                    if (!mounted) return;
+                                    await openRingtoneCutter(context,
+                                        path: path, title: _ringtoneTitle(path));
+                                  })
+                                : null,
+                            isNew: true),
+                        // WhatsApp-status parts: a phone thing.
+                        if (!TvMode.isTv)
                         _vxTile(Icons.view_week_outlined, ToolStrings.t(_lang, 'st_menu'),
                             hasFile ? close(() => _openVideoTool(VideoTool.statusSplitter, path)) : null,
                             isNew: ToolsNewBadge.show.value),
                         _vxTile(Icons.compress_rounded, ToolStrings.t(_lang, 'vc_menu'),
                             hasFile ? close(() => _openVideoTool(VideoTool.compressor, path)) : null,
                             isNew: ToolsNewBadge.show.value),
+                        if (!TvMode.isTv)
                         _vxTile(Icons.wallpaper_rounded, WallStrings.t(_lang, 'lw_menu'),
                             hasFile
                                 ? close(() async {
@@ -2797,7 +3303,8 @@ class _FullScreenVideoPlayerSystemVolumeState
                       ]),
                       _vxSection(_t('x_audio'), [
                         _vxTile(Icons.queue_music_rounded, _t('x_audio_track'),
-                            close(() => showAudioTrackSheet(context, x, _t))),
+                            close(() => showAudioLanguageSheet(context,
+                                player: _player, videoKey: _resumeKey, toast: _toast))),
                         _vxTile(Icons.multitrack_audio_rounded, _t('x_audio_sync'),
                             close(() => showAudioSyncSheet(context, x, _t)),
                             active: x.audioDelayMs != 0),
@@ -2814,6 +3321,9 @@ class _FullScreenVideoPlayerSystemVolumeState
                         _vxTile(Icons.av_timer_rounded, _t('x_sub_sync_short'),
                             close(() => showSubtitleSyncSheet(context, x, _t)),
                             active: x.subDelayMs != 0),
+                        _vxTile(Icons.school_outlined, FeatureStrings.t(_lang, 'learn_menu'),
+                            hasFile ? close(_toggleLearning) : null,
+                            active: _learningOn, isNew: true),
                       ]),
                       _vxSection(_t('x_timer_repeat'), [
                         _vxTile(
@@ -2847,6 +3357,8 @@ class _FullScreenVideoPlayerSystemVolumeState
                             x.hardwareDecoding ? _t('x_decoder_hw') : _t('x_decoder_sw'),
                             close(() => showDecoderSheet(context, x, _t)),
                             active: !x.hardwareDecoding),
+                        // The TV sets its own picture brightness.
+                        if (!TvMode.isTv)
                         _vxTile(Icons.brightness_6_outlined, _t('x_brightness'),
                             close(() => showBrightnessSheet(
                                   context,
@@ -2865,8 +3377,9 @@ class _FullScreenVideoPlayerSystemVolumeState
                         spacing: 8,
                         runSpacing: 8,
                         children: [
-                          _vxPill(_isLocked ? Icons.lock_rounded : Icons.lock_open_rounded,
-                              _isLocked ? _t('player_locked') : _t('player_lock'), close(_toggleLock)),
+                          if (tvShowPlayerButton)
+                            _vxPill(_isLocked ? Icons.lock_rounded : Icons.lock_open_rounded,
+                                _isLocked ? _t('player_locked') : _t('player_lock'), close(_toggleLock)),
                           _vxPill(_seekIcon(back: true), '-${secs}s',
                               keep(() => _seekBy(Duration(seconds: -secs)))),
                           _vxPill(
@@ -2914,9 +3427,11 @@ class _FullScreenVideoPlayerSystemVolumeState
                         onChanged: prefs.setHoldFor2x,
                       ),
                       const SizedBox(height: 10),
-                      // Sleep Detect.
-                      SleepSettingsTile(lang: _lang),
-                      const SizedBox(height: 10),
+                      // Sleep Detect (front camera: phones only).
+                      if (!TvMode.isTv) ...[
+                        SleepSettingsTile(lang: _lang),
+                        const SizedBox(height: 10),
+                      ],
                       // Skip Intro.
                       IntroAutoSkipTile(lang: _lang),
                     ],
@@ -2952,12 +3467,14 @@ class _FullScreenVideoPlayerSystemVolumeState
   Future<void> _openVideoTool(VideoTool tool, String path) async {
     await _player.pause();
     if (!mounted) return;
-    final asset = _hasLocalList ? widget.videos[_currentIndex] : null;
+    final listed = _hasLocalList ? widget.videos[_currentIndex] : null;
+    // A USB file (TV) is not in the gallery: the tool works on its path.
+    final asset = listed != null && !isUsbAsset(listed) ? listed : null;
     final name = path.split('/').last;
     final dot = name.lastIndexOf('.');
     await openVideoTool(context, tool,
         path: path,
-        title: asset?.title != null ? asset!.title!.replaceFirst(RegExp(r'\.[^.]+$'), '') : (dot > 0 ? name.substring(0, dot) : name),
+        title: listed?.title != null ? listed!.title!.replaceFirst(RegExp(r'\.[^.]+$'), '') : (dot > 0 ? name.substring(0, dot) : name),
         asset: asset);
   }
 
@@ -3449,15 +3966,34 @@ class _FullScreenVideoPlayerSystemVolumeState
     // android:enableOnBackInvokedCallback="true" (Android 13+ predictive back),
     // so the PiP hand-off silently stopped working. `PopScope` is the API that
     // works with the new back dispatcher.
-    return SleepLayer(
+    // TV: one focus node over the whole player takes the remote's keys
+    // (see _onTvKey); on a phone it never takes focus and passes keys on.
+    return Focus(
+      focusNode: _tvRoot,
+      autofocus: TvMode.isTv,
+      canRequestFocus: TvMode.isTv,
+      onKeyEvent: _onTvKey,
+      child: _tvHover(SleepLayer(
       watch: _sleep,
       lang: _lang,
       child: Stack(fit: StackFit.expand, children: [PopScope(
       // A video opened with "Open with" holds the system back once, so
       // returning into the app can carry the same exit interstitial as the
       // top bar's back button.
-      canPop: !widget.openedFromOtherApp || _exitAdHandled,
+      // TV: Back first hides the controls, then leaves.
+      canPop: (!widget.openedFromOtherApp || _exitAdHandled) &&
+          !(TvMode.isTv && ((_controlsVisible && !_isLocked) || _tvNext.index != null)),
       onPopInvokedWithResult: (didPop, _) {
+        // TV: Back first cancels the next-episode card.
+        if (!didPop && TvMode.isTv && _tvNext.index != null) {
+          _tvNext.cancel();
+          _tvRoot.requestFocus();
+          return;
+        }
+        if (!didPop && TvMode.isTv && _controlsVisible && !_isLocked) {
+          _tvHideControls();
+          return;
+        }
         if (!didPop) {
           if (!widget.openedFromOtherApp || _exitAdHandled || _exitAdRunning) return;
           _exitAdRunning = true;
@@ -3500,7 +4036,7 @@ class _FullScreenVideoPlayerSystemVolumeState
         onScaleUpdate: _onScaleUpdate,
         onScaleEnd: _onScaleEnd,
 
-        onTap: _onScreenTap,
+        onTapUp: (d) => _onScreenTapAt(d.globalPosition),
         onDoubleTapDown: _onDoubleTapDown,
 
         // Hold for 2×: plays fast while the finger stays down.
@@ -3522,12 +4058,19 @@ class _FullScreenVideoPlayerSystemVolumeState
             children: [
               Positioned.fill(child: videoWidget),
 
+              // Eye Comfort: warm layer over the picture (and its Filter /
+              // HDR), under subtitles and controls. Screen only.
+              const Positioned.fill(child: EyeComfortTint()),
+
               // Subtitles, outside the video's mirror / zoom transform.
+              // Learning Mode shows the line itself, as tappable words.
+              if (!_learningOn)
               Positioned.fill(
                 child: IgnorePointer(
                   child: SubtitleView(
                     controller: _controller,
-                    configuration: const SubtitleViewConfiguration(
+                    // TV: size and colour from TV Settings.
+                    configuration: TvMode.isTv ? tvSubtitleConfig() : const SubtitleViewConfiguration(
                       style: TextStyle(
                         height: 1.3,
                         fontSize: 30,
@@ -3783,7 +4326,8 @@ class _FullScreenVideoPlayerSystemVolumeState
                           // lists and the notification keep the file name.
                           title: cleanTitle(appBarTitle),
                           onBackPressed: () {
-                            if (isLandscape) {
+                            // A TV is always landscape: back always leaves.
+                            if (isLandscape && !TvMode.isTv) {
                               SystemChrome.setPreferredOrientations(
                                 [
                                   DeviceOrientation.portraitUp,
@@ -3832,6 +4376,12 @@ class _FullScreenVideoPlayerSystemVolumeState
                           videos: widget.videos,
                           onBackPressedMore: openControlsSheetSmart,
                           onCast: () => _openCast(appBarTitle),
+                          extraAction: AudioLanguageButton(
+                            player: _player,
+                            size: isLandscape ? 34 : 40,
+                            onTap: () => showAudioLanguageSheet(context,
+                                player: _player, videoKey: _resumeKey, toast: _toast),
+                          ),
                         )
                             : Container(
                           child: _StreamTopBar(
@@ -3867,11 +4417,13 @@ class _FullScreenVideoPlayerSystemVolumeState
                               alignment: Alignment.bottomLeft,
                               child: Column(
                                 children: [
+                                  if (tvShowPlayerButton)
                                   IconButton(
                                     icon: const Icon(Icons.camera_alt),
                                     color: Colors.white,
                                     onPressed: _takeScreenshot,
                                   ),
+                                  if (tvShowPlayerButton)
                                   IconButton(
                                     icon: const Icon(
                                       Icons.screen_rotation,
@@ -3923,6 +4475,8 @@ class _FullScreenVideoPlayerSystemVolumeState
                                     color: Colors.white,
                                     onPressed: _openSpeedDialog,
                                   ),
+                                  // The floating window is a phone thing.
+                                  if (tvShowPlayerButton)
                                   IconButton(
                                     icon: const Icon(
                                       Icons.picture_in_picture_alt,
@@ -3931,6 +4485,10 @@ class _FullScreenVideoPlayerSystemVolumeState
                                     onPressed:
                                     _hasLocalList
                                         ? () {
+                                      if (TvMode.isTv) {
+                                        tvNotOnTv(context);
+                                        return;
+                                      }
                                       _moveToFloating();
                                       Navigator.pop(context);
                                     }
@@ -3954,6 +4512,12 @@ class _FullScreenVideoPlayerSystemVolumeState
                             ),
                             const SizedBox(width: 1),
                             Expanded(
+                              // TV: one remote stop, ◀ ▶ seek.
+                              child: TvSeekBar(
+                              onSeek: (s) {
+                                unawaited(_seekBy(Duration(seconds: s)));
+                                _tvShowControls();
+                              },
                               child: Stack(children: [
                               // Intro part of the seek bar, light yellow.
                               Positioned.fill(
@@ -3962,7 +4526,11 @@ class _FullScreenVideoPlayerSystemVolumeState
                                   total: _totalDuration,
                                 ),
                               ),
-                              Slider(
+                              // TV: ◀ ▶ on the video seek; a focused slider
+                              // would trap ▲ ▼ and nudge the position instead.
+                              ExcludeFocus(
+                                excluding: TvMode.isTv,
+                                child: Slider(
                                 value:
                                 posMs.clamp(0, safeMax).toDouble(),
                                 min: 0.0,
@@ -3997,7 +4565,9 @@ class _FullScreenVideoPlayerSystemVolumeState
                                   });
                                 },
                               ),
+                              ),
                               ]),
+                              ),
                             ),
                             const SizedBox(width: 1),
                             Text(
@@ -4011,10 +4581,14 @@ class _FullScreenVideoPlayerSystemVolumeState
                           ],
                         ),
 
-                        Row(
+                        // TV: ◀ ▶ stay in this row.
+                        TvKeepRow(
+                          onActivity: _startHideTimer,
+                          child: Row(
                           mainAxisAlignment: MainAxisAlignment.center,
                           children: [
-                            if (!widget.kidsMode)
+                            // Touch lock (on a TV a press says it does not work there).
+                            if (!widget.kidsMode && tvShowPlayerButton)
                             IconButton(
                               icon: const Icon(Icons.lock_open),
                               color: Colors.white,
@@ -4043,6 +4617,7 @@ class _FullScreenVideoPlayerSystemVolumeState
                               )),
                             ),
                             IconButton(
+                              focusNode: _tvPlayNode,
                               icon: Icon(
                                 globalPlayPause.isPlaying
                                     ? Icons.pause_circle_filled
@@ -4091,11 +4666,84 @@ class _FullScreenVideoPlayerSystemVolumeState
                             ),
                           ],
                         ),
+                        ),
                         SizedBox(height: bottomPadding),
                       ],
                     ),
                   ],
                 ),
+
+              // Learning Mode strip: always up while it is on, lifted above the
+              // bottom controls when they show.
+              // Portrait: the empty band above the video, so it never sits on
+              // the controls or moves when they show. Landscape: above the
+              // bottom bar.
+              if (_learningOn && !_isLocked)
+                _learningStrip(isLandscape),
+
+              // Air Gesture: "on" chip and the pill after each gesture
+              // (never on a TV).
+              if (!TvMode.isTv)
+              Positioned.fill(
+                child: AirGestureOverlay(
+                  // Not over the Learning strip's buttons while the top bar shows.
+                  showChip: !_isLocked && !(_learningOn && _controlsVisible),
+                  chipTop: _controlsVisible
+                      ? (isLandscape ? 60.0 : 40.sp + 60)
+                      : (isLandscape ? 12.0 : 40.sp),
+                ),
+              ),
+
+              // Series: next episode in 5 s, over everything.
+              if (_nextEpisodeIndex != null)
+                Positioned(
+                  right: 16,
+                  left: isLandscape ? null : 16,
+                  bottom: isLandscape ? 24 : 140,
+                  child: Center(
+                    child: Builder(builder: (context) {
+                      final i = _nextEpisodeIndex!;
+                      final info = _episodeAt(i);
+                      final asset = widget.videos[i];
+                      return NextEpisodeCard(
+                        key: ValueKey('next-$i'),
+                        asset: asset,
+                        code: info?.code ?? (asset.title ?? ''),
+                        series: info?.series ?? '',
+                        title: FeatureStrings.t(_lang, 'series_next_title'),
+                        playNowLabel: FeatureStrings.t(_lang, 'series_play_now'),
+                        cancelLabel: FeatureStrings.t(_lang, 'common_cancel'),
+                        countdownLabel: FeatureStrings.t(_lang, 'series_next_in'),
+                        onPlay: _playNextEpisodeNow,
+                        onCancel: () {
+                          setState(() {
+                            _nextEpisodeIndex = null;
+                            _controlsVisible = true;
+                          });
+                        },
+                      );
+                    }),
+                  ),
+                ),
+              // TV: "Next episode in N s" before the end, focused.
+              if (TvMode.isTv && _tvNext.index != null && _tvNext.index! < widget.videos.length)
+                Positioned(
+                  right: 24,
+                  bottom: _controlsVisible ? 120 : 32,
+                  child: TvNextUpCard(
+                    title: cleanTitle(widget.videos[_tvNext.index!].title ?? ''),
+                    seconds: _tvNext.secondsLeft,
+                    onPlay: () {
+                      final next = _tvNext.index;
+                      _tvNext.reset();
+                      if (next != null) unawaited(_playIndex(next));
+                    },
+                  ),
+                ),
+
+              // Eye Comfort's warmth panel, above the controls so it can be
+              // touched (hidden unless just turned on).
+              const EyeComfortPanel(),
             ],
           ),
         ),
@@ -4108,7 +4756,7 @@ class _FullScreenVideoPlayerSystemVolumeState
         controlsVisible: _controlsVisible,
         lang: _lang,
       ),
-      ]));
+      ]))));
   }
 
   // helpers

@@ -1,3 +1,4 @@
+import 'package:videoplayer/Utils/pm_filter.dart';
 import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
@@ -7,6 +8,7 @@ import 'package:provider/provider.dart';
 import '../../Home/HomeBottomnavigation/home_bottomNavigation.dart';
 import '../../LocalMusic/AUDIOCONTROLLER/global_audio_controller.dart';
 import '../../NotifyListeners/LanguageProvider/language_provider.dart';
+import '../common/nf_ui.dart';
 import 'kids_clock.dart';
 import 'kids_mode.dart';
 import 'kids_pin.dart';
@@ -62,7 +64,7 @@ class _KidsHomePageState extends State<KidsHomePage> {
     await KidsMode.instance.load();
     final ids = KidsMode.instance.settings.value.folders.toSet();
     try {
-      final all = await PhotoManager.getAssetPathList(type: RequestType.video);
+      final all = await PhotoManager.getAssetPathList(type: RequestType.video, filterOption: await PmFilter.option());
       final picked = all.where((a) => ids.contains(a.id)).toList();
       if (mounted) setState(() => _folders = picked);
       if (picked.isNotEmpty) await _loadFolder(0);
@@ -360,7 +362,8 @@ class _KidsTile extends StatelessWidget {
                       fit: StackFit.expand,
                       children: [
                         FutureBuilder<Uint8List?>(
-                          future: asset.thumbnailDataWithSize(const ThumbnailSize(400, 300)),
+                          // Cached + error-safe: a rebuild no longer decodes again.
+                          future: NfAssetThumb.load(asset, 400, 300),
                           builder: (_, s) => s.data == null
                               ? Container(color: kKidsSky.withValues(alpha: 0.25))
                               : Image.memory(s.data!, fit: BoxFit.cover, gaplessPlayback: true),

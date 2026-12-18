@@ -7,6 +7,26 @@
          (see the SystemForegroundService entry below). -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SHORT_SERVICE"
         tools:node="remove" />
+    <!-- Guard: some ad/mediation SDKs add this to read the cellular network
+         type. It is a dangerous permission (runtime prompt + Play Console
+         declaration) and nothing in this app needs it: call interruptions
+         come through audio focus (audio_session). Stripped if any library
+         ever merges it in. -->
+    <uses-permission android:name="android.permission.READ_PHONE_STATE"
+        tools:node="remove" />
+    <!-- Added by gma_mediation_inmobi. The app has no location feature and
+         never asks for it, so it could never be granted anyway; declaring it
+         only forces a location entry in Play's Data safety form and invites
+         review questions. InMobi serves ads without it. CHANGE_WIFI_STATE
+         (toggle Wi-Fi) is not needed for ads at all. -->
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"
+        tools:node="remove" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_STATE"
+        tools:node="remove" />
+    <!-- ACCESS_WIFI_STATE (merged in by gma_mediation_inmobi) makes Play
+         infer android.hardware.wifi as REQUIRED, which hid the app from
+         devices without Wi-Fi. Wi-Fi is not needed to use the app. -->
+    <uses-feature android:name="android.hardware.wifi" android:required="false" />
     <!-- Live Wallpaper is optional: no device is filtered out on Play. -->
     <uses-feature android:name="android.software.live_wallpaper" android:required="false" />
     <!-- Android TV / Google TV: the same app runs there. None of this hardware
@@ -38,12 +58,16 @@
     <uses-permission android:name="android.permission.USE_BIOMETRIC"/>
 
     <uses-permission android:name="com.android.vending.BILLING" />
-    <!-- Two consumers, both runtime-requested via permission_handler:
-         1. Voice command video search — only while the mic button is listening.
-         2. The equalizer's spectrum / Auto-EQ. android.media.audiofx.Visualizer
-            is gated behind RECORD_AUDIO even though it only reads THIS app's
-            own output mix; nothing from the microphone is captured. Asked for
-            only when the user turns the visualizer or Auto-EQ on. -->
+    <!-- Ringtone cutter: "Set as ringtone / notification / alarm" only. A
+         special access the user grants on the system screen, asked for when
+         one of those buttons is tapped; saving a cut never needs it. -->
+    <uses-permission android:name="android.permission.WRITE_SETTINGS"
+        tools:ignore="ProtectedPermissions" />
+    <!-- Only for the equalizer's spectrum / Auto-EQ, runtime-requested via
+         permission_handler. android.media.audiofx.Visualizer is gated behind
+         RECORD_AUDIO even though it only reads THIS app's own output mix;
+         nothing from the microphone is captured. Asked for only when the user
+         turns the visualizer or Auto-EQ on. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO"/>
     <!-- Required to create BassBoost / Virtualizer / PresetReverb /
          LoudnessEnhancer on an audio session. Install-time, no prompt. -->
@@ -222,6 +246,47 @@
                 <action android:name="android.intent.action.MEDIA_BUTTON" />
             </intent-filter>
         </receiver>
+
+        <!-- Home-screen widgets (Music 4×2, Continue 2×2/4×2, Shortcuts 4×1):
+             widgets/HomeWidgets.kt. No timers: redrawn only when the app
+             reports a change. WidgetActionReceiver takes the Music widget's
+             ⏮ ⏯ ⏭ and hands them to audio_service's MediaButtonReceiver. -->
+        <receiver
+            android:name=".widgets.MusicWidgetProvider"
+            android:exported="false"
+            android:label="@string/vxw_music_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/vxw_music_info" />
+        </receiver>
+        <receiver
+            android:name=".widgets.ContinueWidgetProvider"
+            android:exported="false"
+            android:label="@string/vxw_continue_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/vxw_continue_info" />
+        </receiver>
+        <receiver
+            android:name=".widgets.ShortcutsWidgetProvider"
+            android:exported="false"
+            android:label="@string/vxw_shortcuts_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/vxw_shortcuts_info" />
+        </receiver>
+        <receiver
+            android:name=".widgets.WidgetActionReceiver"
+            android:exported="false" />
 
         <meta-data
             android:name="flutterEmbedding"

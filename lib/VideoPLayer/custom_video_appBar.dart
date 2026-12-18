@@ -19,7 +19,11 @@ class CustomVideoAppBar extends StatelessWidget {
   /// Opens the Chromecast picker. Null hides the button.
   final VoidCallback? onCast;
 
+  /// Extra button before Cast (the audio language 🎧). Sizes itself.
+  final Widget? extraAction;
+
   const CustomVideoAppBar({
+    this.extraAction,
     super.key,
     required this.title,
     required this.onBackPressed,
@@ -112,6 +116,7 @@ class CustomVideoAppBar extends StatelessWidget {
                   ),
                   ),
                 ),
+                ?extraAction,
                 if (onCast != null) ...[
                   SizedBox(width: 10.w),
                   _glassIcon(

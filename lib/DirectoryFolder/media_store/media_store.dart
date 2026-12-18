@@ -209,7 +209,9 @@ class MediaStoreRepo {
       _files[kind] = rows;
       _filesAt[kind] = DateTime.now();
       return rows;
-    } on PlatformException catch (e) {
+    } on Exception catch (e) {
+      // PlatformException, or MissingPluginException if the native bridge
+      // failed to start on this device.
       debugPrint('MediaStoreRepo.files($kind, $volume) failed: $e');
       if (volume != null) return const [];
       // Stale beats empty: a screen that briefly shows the previous list is
@@ -244,7 +246,9 @@ class MediaStoreRepo {
       _folders = rows;
       _foldersAt = DateTime.now();
       return rows;
-    } on PlatformException catch (e) {
+    } on Exception catch (e) {
+      // PlatformException, or MissingPluginException if the native bridge
+      // failed to start on this device.
       debugPrint('MediaStoreRepo.folders($volume) failed: $e');
       if (volume != null) return const [];
       return _folders ?? const [];
@@ -260,7 +264,9 @@ class MediaStoreRepo {
         'path': path,
         'name': name,
       });
-    } on PlatformException catch (e) {
+    } on Exception catch (e) {
+      // PlatformException, or MissingPluginException if the native bridge
+      // failed to start on this device.
       debugPrint('MediaStoreRepo.saveToShared failed: $e');
       return null;
     }
@@ -276,7 +282,9 @@ class MediaStoreRepo {
           .map(RemovableVolume.fromMap)
           .where((v) => v.volume.isNotEmpty)
           .toList(growable: false);
-    } on PlatformException catch (e) {
+    } on Exception catch (e) {
+      // PlatformException, or MissingPluginException if the native bridge
+      // failed to start on this device.
       debugPrint('MediaStoreRepo.volumes failed: $e');
       return const [];
     }
@@ -304,21 +312,26 @@ class MediaStoreRepo {
             'mime': file.mime,
           }) ??
           false;
-    } on PlatformException catch (e) {
+    } on Exception catch (e) {
+      // PlatformException, or MissingPluginException if the native bridge
+      // failed to start on this device.
       debugPrint('MediaStoreRepo.openExternally failed: $e');
       return false;
     }
   }
 
   /// A readable local copy of [file], for viewers that need a real path (the
-  /// in-app PDF viewer). Only the most recent copy is kept. Null on failure.
+  /// in-app PDF viewer). Copies older than ten minutes are cleared. Null on
+  /// failure.
   Future<String?> copyToCache(MediaFile file) async {
     try {
       return await _channel.invokeMethod<String>('copyToCache', {
         'uri': file.uri,
         'name': file.name,
       });
-    } on PlatformException catch (e) {
+    } on Exception catch (e) {
+      // PlatformException, or MissingPluginException if the native bridge
+      // failed to start on this device.
       debugPrint('MediaStoreRepo.copyToCache failed: $e');
       return null;
     }

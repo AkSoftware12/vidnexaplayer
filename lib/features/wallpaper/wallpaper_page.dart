@@ -13,6 +13,7 @@ import '../../NotifyListeners/LanguageProvider/language_provider.dart';
 import '../../VideoPLayer/4kPlayer/Extras/media_tools.dart';
 import '../../VideoPLayer/4kPlayer/Extras/vx_ui.dart';
 import '../../VideoPLayer/safe_player_dispose.dart';
+import '../../VideoPLayer/live_video_players.dart';
 import '../../ads/ads_manager.dart';
 import 'wallpaper_range.dart';
 
@@ -88,7 +89,7 @@ class LiveWallpaperPage extends StatefulWidget {
 class _LiveWallpaperPageState extends State<LiveWallpaperPage> {
   static const _wall = MethodChannel('com.vidnexa.videoplayer/media_tools');
 
-  late final Player _player = Player();
+  late final Player _player = LiveVideoPlayers.track(Player());
   late final VideoController _controller = VideoController(_player);
   StreamSubscription<Duration>? _posSub;
   Duration _total = Duration.zero;

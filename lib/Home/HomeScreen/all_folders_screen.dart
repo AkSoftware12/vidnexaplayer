@@ -1,3 +1,4 @@
+import 'package:videoplayer/Utils/pm_filter.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:photo_manager/photo_manager.dart';
 import 'package:provider/provider.dart';
@@ -10,6 +11,7 @@ import '../../VideoPLayer/VideoList/video_list.dart';
 import '../../ads/ads_manager.dart';
 import 'BottomsheetHomeScreen/bottomsheet_menu_button.dart';
 import 'folder_style.dart';
+import 'folder_colors.dart';
 import 'hidden_folders.dart';
 
 /// Every video folder on its own screen — where Home's Folders "See all"
@@ -58,12 +60,18 @@ class _AllFoldersScreenState extends State<AllFoldersScreen> {
   void initState() {
     super.initState();
     HiddenFolders.ids.addListener(_onHiddenChanged);
+    FolderColors.colors.addListener(_onHiddenChanged);
+    HomeFolderView.colorful.addListener(_onHiddenChanged);
+    HomeFolderView.load();
+    FolderColors.load();
     _reload();
   }
 
   @override
   void dispose() {
     HiddenFolders.ids.removeListener(_onHiddenChanged);
+    FolderColors.colors.removeListener(_onHiddenChanged);
+    HomeFolderView.colorful.removeListener(_onHiddenChanged);
     _feedAds.dispose();
     super.dispose();
   }
@@ -76,7 +84,7 @@ class _AllFoldersScreenState extends State<AllFoldersScreen> {
     await HiddenFolders.load();
     final List<AssetPathEntity> albums;
     try {
-      albums = await PhotoManager.getAssetPathList(type: RequestType.video);
+      albums = await PhotoManager.getAssetPathList(type: RequestType.video, filterOption: await PmFilter.option());
     } catch (_) {
       if (mounted) setState(() => _loaded = true);
       return;
@@ -278,7 +286,7 @@ class _AllFoldersScreenState extends State<AllFoldersScreen> {
             );
           }
           return Padding(
-            padding: const EdgeInsets.symmetric(vertical: 5),
+            padding: const EdgeInsets.symmetric(vertical: 6),
             child: _card(albums[FeedAds.contentIndex(i)], lang),
           );
         },
@@ -292,7 +300,7 @@ class _AllFoldersScreenState extends State<AllFoldersScreen> {
       sliver: SliverList.builder(
         itemCount: albums.length,
         itemBuilder: (_, i) => Padding(
-          padding: const EdgeInsets.symmetric(vertical: 5),
+          padding: const EdgeInsets.symmetric(vertical: 6),
           child: Opacity(opacity: 0.7, child: _card(albums[i], lang)),
         ),
       ),
@@ -307,8 +315,8 @@ class _AllFoldersScreenState extends State<AllFoldersScreen> {
         itemCount: albums.length,
         gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
           crossAxisCount: 2,
-          mainAxisSpacing: 10,
-          crossAxisSpacing: 10,
+          mainAxisSpacing: 14,
+          crossAxisSpacing: 12,
           mainAxisExtent: 150,
         ),
         itemBuilder: (_, i) {
@@ -353,8 +361,7 @@ String _displayName(AssetPathEntity album, String lang) =>
     ? HomeStrings.t(lang, 'home_sd_card')
     : album.name;
 
-FolderStyle _styleOf(AssetPathEntity album) =>
-    FolderStyle.of(album.name.trim().isEmpty ? 'sd card' : album.name);
+FolderStyle _styleOf(AssetPathEntity album) => FolderColors.styleOf(album);
 
 /// "57 videos · 1.2 GB" — the size once it is known.
 String _summary(_FolderInfo? info, String lang) {
@@ -453,61 +460,64 @@ class _FolderCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final style = _styleOf(album);
     final name = _displayName(album, lang);
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        borderRadius: BorderRadius.circular(16),
-        onTap: onTap,
-        child: Ink(
-          padding: const EdgeInsets.fromLTRB(12, 12, 4, 12),
-          decoration: _card(),
-          child: Row(
-            children: [
-              Container(
-                width: 48,
-                height: 48,
-                decoration: BoxDecoration(
-                  color: style.color.withValues(alpha: 0.13),
-                  borderRadius: BorderRadius.circular(14),
+    return FolderShadow(
+      color: style.color,
+      enabled: HomeFolderView.colorful.value,
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(16),
+          onTap: onTap,
+          child: Ink(
+            padding: const EdgeInsets.fromLTRB(12, 12, 4, 12),
+            decoration: HomeFolderView.colorful.value
+                ? FolderStyle.card(style.color, AppPalette.card)
+                : _card(),
+            child: Row(
+              children: [
+                FolderIconTile(
+                  style: style,
+                  size: 48,
+                  radius: 14,
+                  filled: HomeFolderView.colorful.value,
                 ),
-                child: Icon(style.icon, size: 24, color: style.color),
-              ),
-              const SizedBox(width: 14),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontFamily: 'Poppins',
-                        fontSize: 15,
-                        fontWeight: FontWeight.w600,
-                        color: AppPalette.textH,
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontFamily: 'Poppins',
+                          fontSize: 15,
+                          fontWeight: FontWeight.w600,
+                          color: AppPalette.textH,
+                        ),
                       ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      _summary(info, lang),
-                      maxLines: 1,
-                      style: TextStyle(
-                        fontFamily: 'Poppins',
-                        fontSize: 12.5,
-                        color: AppPalette.textS,
+                      const SizedBox(height: 2),
+                      Text(
+                        _summary(info, lang),
+                        maxLines: 1,
+                        style: TextStyle(
+                          fontFamily: 'Poppins',
+                          fontSize: 12.5,
+                          color: AppPalette.textS,
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
-              ),
-              IconButton(
-                onPressed: () => onMenu(name),
-                icon: Icon(Icons.more_vert_rounded, color: AppPalette.textS),
-              ),
-            ],
+                IconButton(
+                  onPressed: () => onMenu(name),
+                  icon: Icon(Icons.more_vert_rounded, color: AppPalette.textS),
+                ),
+              ],
+            ),
           ),
-        ),
+      ),
       ),
     );
   }
@@ -532,71 +542,74 @@ class _FolderGridCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final style = _styleOf(album);
     final name = _displayName(album, lang);
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        borderRadius: BorderRadius.circular(16),
-        onTap: onTap,
-        child: Ink(
-          padding: const EdgeInsets.fromLTRB(14, 14, 4, 14),
-          decoration: _card(),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Container(
-                    width: 50,
-                    height: 50,
-                    decoration: BoxDecoration(
-                      color: style.color.withValues(alpha: 0.13),
-                      borderRadius: BorderRadius.circular(14),
+    return FolderShadow(
+      color: style.color,
+      enabled: HomeFolderView.colorful.value,
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(16),
+          onTap: onTap,
+          child: Ink(
+            padding: const EdgeInsets.fromLTRB(14, 14, 4, 14),
+            decoration: HomeFolderView.colorful.value
+                ? FolderStyle.card(style.color, AppPalette.card)
+                : _card(),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    FolderIconTile(
+                      style: style,
+                      size: 50,
+                      radius: 14,
+                      filled: HomeFolderView.colorful.value,
                     ),
-                    child: Icon(style.icon, size: 26, color: style.color),
-                  ),
-                  const Spacer(),
-                  SizedBox(
-                    width: 36,
-                    height: 36,
-                    child: IconButton(
-                      padding: EdgeInsets.zero,
-                      onPressed: () => onMenu(name),
-                      icon: Icon(
-                        Icons.more_vert_rounded,
-                        size: 20,
-                        color: AppPalette.textS,
+                    const Spacer(),
+                    SizedBox(
+                      width: 36,
+                      height: 36,
+                      child: IconButton(
+                        padding: EdgeInsets.zero,
+                        onPressed: () => onMenu(name),
+                        icon: Icon(
+                          Icons.more_vert_rounded,
+                          size: 20,
+                          color: AppPalette.textS,
+                        ),
                       ),
                     ),
+                  ],
+                ),
+                const Spacer(),
+                Text(
+                  name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontFamily: 'Poppins',
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.w600,
+                    color: AppPalette.textH,
                   ),
-                ],
-              ),
-              const Spacer(),
-              Text(
-                name,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontFamily: 'Poppins',
-                  fontSize: 14.5,
-                  fontWeight: FontWeight.w600,
-                  color: AppPalette.textH,
                 ),
-              ),
-              const SizedBox(height: 2),
-              Text(
-                _summary(info, lang),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontFamily: 'Poppins',
-                  fontSize: 12,
-                  color: AppPalette.textS,
+                const SizedBox(height: 2),
+                Text(
+                  _summary(info, lang),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontFamily: 'Poppins',
+                    fontSize: 12,
+                    color: AppPalette.textS,
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
-        ),
+      ),
       ),
     );
   }

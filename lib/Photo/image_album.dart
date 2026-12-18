@@ -15,6 +15,7 @@
 // TODO: delete this file once the gallery module has shipped in a release.
 // ─────────────────────────────────────────────────────────────────────────────
 
+import 'package:videoplayer/Utils/pm_filter.dart';
 import 'dart:async';
 import 'dart:io';
 
@@ -70,6 +71,7 @@ class _AlbumScreenState extends State<AlbumScreen> with SingleTickerProviderStat
     if (ps.isAuth) {
       final List<AssetPathEntity> albums = await PhotoManager.getAssetPathList(
         type: RequestType.image,
+        filterOption: await PmFilter.option(),
       );
       if (!mounted) return;
       setState(() {

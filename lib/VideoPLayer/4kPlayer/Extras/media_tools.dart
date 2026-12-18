@@ -100,6 +100,39 @@ class MediaTools {
 
   Future<void> cancel() => _channel.invokeMethod('cancel');
 
+  /// Photo → Status video: [photos] (file paths, in order), each shown for
+  /// [perPhoto] with [effect] ('zoom' | 'fade' | 'slide'), [text] on top and
+  /// [audio] (file path or content uri) from [audioStart], as a 720×1280 MP4
+  /// at [out]. Same [progress] stream and [cancel] as [export]; throws a
+  /// PlatformException ('cancelled' / 'export_failed' / 'busy') otherwise.
+  Future<String> slideshow({
+    required List<String> photos,
+    required Duration perPhoto,
+    required String effect,
+    String? text,
+    String? audio,
+    Duration audioStart = Duration.zero,
+    required String out,
+    int? videoBitrate,
+  }) async {
+    final result = await _channel.invokeMethod<String>('slideshow', {
+      'photos': photos,
+      'perPhotoMs': perPhoto.inMilliseconds,
+      'effect': effect,
+      'text': text,
+      'audio': audio,
+      'audioStartMs': audioStart.inMilliseconds,
+      'out': out,
+      'videoBitrate': videoBitrate,
+    });
+    return result ?? out;
+  }
+
+  /// Sends a saved video (its MediaStore content uri) straight to WhatsApp.
+  /// False when WhatsApp is not installed or the uri is a plain file.
+  Future<bool> shareVideoToWhatsApp(String uri) async =>
+      await _channel.invokeMethod<bool>('shareVideo', {'uri': uri}) ?? false;
+
   /// Copies [path] to Music/Vidnexa as [name]; returns where it was saved.
   Future<String> saveAudio(String path, String name) async {
     final where = await _channel.invokeMethod<String>('saveAudio', {

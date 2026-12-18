@@ -53,6 +53,46 @@ class MediaStorePlugin(
         )
         private val ARCHIVE_EXT = listOf("zip", "rar", "7z", "tar", "gz")
         private val APK_EXT = listOf("apk", "apks", "xapk")
+
+        /**
+         * RELATIVE_PATH only exists from Android 10; asking for it on 7–9
+         * failed every query and left the file manager empty. There the
+         * absolute `_data` path is read instead and cut down to the same
+         * "Download/Sub/" shape by [relativePath].
+         */
+        private val HAS_RELATIVE_PATH = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+
+        @Suppress("DEPRECATION")
+        private val PATH_COLUMN: String =
+            if (HAS_RELATIVE_PATH) MediaStore.Files.FileColumns.RELATIVE_PATH
+            else MediaStore.Files.FileColumns.DATA
+
+        /** `/storage/emulated/0/` or `/storage/XXXX-XXXX/` (or `/sdcard/`). */
+        private val STORAGE_ROOT = Regex("^(/storage/emulated/\\d+/|/storage/[^/]+/|/sdcard/|/mnt/[^/]+/)")
+
+        /** One sample of [partialHashes]: start, middle and end each read this much. */
+        private const val SAMPLE_BYTES = 64 * 1024
+
+        /**
+         * By name: the Video and Audio tables have had a "duration" column on
+         * every API level the app supports, while the MediaColumns constant
+         * for it only arrived in API 29.
+         */
+        private const val DURATION_COLUMN = "duration"
+    }
+
+    /**
+     * The folder in RELATIVE_PATH form ("Download/Sub/"). API 29+ already
+     * returns that; below it [raw] is the absolute file path.
+     */
+    private fun relativePath(raw: String?): String {
+        if (raw == null) return ""
+        if (HAS_RELATIVE_PATH) return raw
+        val dir = raw.substringBeforeLast('/', "")
+        if (dir.isEmpty()) return ""
+        val withSlash = "$dir/"
+        val root = STORAGE_ROOT.find(withSlash)?.value ?: return withSlash.trimStart('/')
+        return withSlash.removePrefix(root)
     }
 
     private var channel: MethodChannel? = MethodChannel(messenger, CHANNEL).apply {
@@ -87,6 +127,14 @@ class MediaStorePlugin(
                 "hashes" -> {
                     val uris = call.argument<List<String>>("uris") ?: emptyList()
                     background { hashes(uris) }
+                }
+
+                // Duplicate finder: durations first, then sampled hashes.
+                "durations" -> background { durations() }
+
+                "partialHashes" -> {
+                    val uris = call.argument<List<String>>("uris") ?: emptyList()
+                    background { partialHashes(uris) }
                 }
 
                 // Starts an activity, so it stays on the main thread; it does
@@ -153,7 +201,7 @@ class MediaStorePlugin(
             MediaStore.Files.FileColumns.SIZE,
             MediaStore.Files.FileColumns.DATE_MODIFIED,
             MediaStore.Files.FileColumns.MIME_TYPE,
-            MediaStore.Files.FileColumns.RELATIVE_PATH,
+            PATH_COLUMN,
             MediaStore.Files.FileColumns.MEDIA_TYPE,
         )
 
@@ -166,7 +214,7 @@ class MediaStorePlugin(
             val sizeCol = c.getColumnIndexOrThrow(MediaStore.Files.FileColumns.SIZE)
             val dateCol = c.getColumnIndexOrThrow(MediaStore.Files.FileColumns.DATE_MODIFIED)
             val mimeCol = c.getColumnIndexOrThrow(MediaStore.Files.FileColumns.MIME_TYPE)
-            val pathCol = c.getColumnIndexOrThrow(MediaStore.Files.FileColumns.RELATIVE_PATH)
+            val pathCol = c.getColumnIndexOrThrow(PATH_COLUMN)
             val typeCol = c.getColumnIndexOrThrow(MediaStore.Files.FileColumns.MEDIA_TYPE)
 
             while (c.moveToNext()) {
@@ -181,7 +229,7 @@ class MediaStorePlugin(
                         // Seconds in the column, milliseconds everywhere in Dart.
                         "modified" to c.getLong(dateCol) * 1000L,
                         "mime" to c.getString(mimeCol),
-                        "path" to (c.getString(pathCol) ?: ""),
+                        "path" to relativePath(c.getString(pathCol)),
                         "mediaType" to c.getInt(typeCol),
                         "uri" to ContentUris.withAppendedId(uri, id).toString(),
                     ),
@@ -203,7 +251,7 @@ class MediaStorePlugin(
     private fun folders(volume: String?): List<Map<String, Any?>> {
         val uri = filesUri(volume)
         val projection = arrayOf(
-            MediaStore.Files.FileColumns.RELATIVE_PATH,
+            PATH_COLUMN,
             MediaStore.Files.FileColumns.SIZE,
             MediaStore.Files.FileColumns.DATE_MODIFIED,
         )
@@ -217,12 +265,12 @@ class MediaStorePlugin(
         val buckets = HashMap<String, Bucket>()
 
         runQuery(uri, projection, "${MediaStore.Files.FileColumns.SIZE} > 0", null, 0)?.use { c ->
-            val pathCol = c.getColumnIndexOrThrow(MediaStore.Files.FileColumns.RELATIVE_PATH)
+            val pathCol = c.getColumnIndexOrThrow(PATH_COLUMN)
             val sizeCol = c.getColumnIndexOrThrow(MediaStore.Files.FileColumns.SIZE)
             val dateCol = c.getColumnIndexOrThrow(MediaStore.Files.FileColumns.DATE_MODIFIED)
 
             while (c.moveToNext()) {
-                val path = c.getString(pathCol) ?: continue
+                val path = relativePath(c.getString(pathCol) ?: continue)
                 if (path.isEmpty()) continue
 
                 val bucket = buckets.getOrPut(path) { Bucket() }
@@ -283,6 +331,106 @@ class MediaStorePlugin(
     }
 
     /**
+     * MediaStore id (as a string) -> duration in ms for every video and audio
+     * file, in one cursor per table. The duplicate finder splits same-size
+     * files by duration before it reads a single byte of them. Files and the
+     * Video/Audio tables share one `_id` space, so these ids match the
+     * duplicate finder's [query] rows.
+     */
+    private fun durations(): Map<String, Long> {
+        val out = HashMap<String, Long>()
+        val tables = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            listOf(
+                MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL),
+                MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL),
+            )
+        } else {
+            listOf(
+                MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+            )
+        }
+        for (table in tables) {
+            try {
+                context.contentResolver.query(
+                    table,
+                    arrayOf(android.provider.BaseColumns._ID, DURATION_COLUMN),
+                    null,
+                    null,
+                    null,
+                )?.use { c ->
+                    val idCol = c.getColumnIndexOrThrow(android.provider.BaseColumns._ID)
+                    val durCol = c.getColumnIndexOrThrow(DURATION_COLUMN)
+                    while (c.moveToNext()) {
+                        val ms = c.getLong(durCol)
+                        if (ms > 0L) out[c.getLong(idCol).toString()] = ms
+                    }
+                }
+            } catch (t: Throwable) {
+                // A missing duration only means that file is compared on size
+                // and samples alone.
+                Log.w(TAG, "durations query failed for $table", t)
+            }
+        }
+        return out
+    }
+
+    /**
+     * A fingerprint per uri for the duplicate finder, from the file's length
+     * and three [SAMPLE_BYTES] samples — start, middle and end — read with
+     * positional reads. A 4 GB video costs 192 KB of I/O instead of 4 GB.
+     * Files up to three samples long are read whole. Uris that cannot be
+     * read are simply absent from the result.
+     *
+     * Only ever compared between files that already have the same size (and
+     * the same duration where MediaStore knows one), so three samples are
+     * plenty to tell accidental copies apart from different files.
+     */
+    private fun partialHashes(uris: List<String>): Map<String, String> {
+        val out = HashMap<String, String>(uris.size)
+        val buffer = java.nio.ByteBuffer.allocate(SAMPLE_BYTES)
+
+        for (uri in uris) {
+            try {
+                val pfd = context.contentResolver
+                    .openFileDescriptor(android.net.Uri.parse(uri), "r") ?: continue
+                // The stream owns the descriptor: closing it closes [pfd].
+                val hex = android.os.ParcelFileDescriptor.AutoCloseInputStream(pfd).use { input ->
+                    val channel = input.channel
+                    val size = channel.size()
+                    val digest = java.security.MessageDigest.getInstance("MD5")
+                    digest.update(java.nio.ByteBuffer.allocate(8).putLong(size).array())
+
+                    val sample = SAMPLE_BYTES.toLong()
+                    val starts: List<Long> = if (size <= 3L * sample) {
+                        (0L until size step sample).toList()
+                    } else {
+                        listOf(0L, size / 2 - sample / 2, size - sample)
+                    }
+                    for (start in starts) {
+                        val length = minOf(sample, size - start).toInt()
+                        buffer.clear()
+                        buffer.limit(length)
+                        var position = start
+                        while (buffer.hasRemaining()) {
+                            val read = channel.read(buffer, position)
+                            if (read <= 0) break
+                            position += read
+                        }
+                        buffer.flip()
+                        digest.update(buffer)
+                    }
+                    digest.digest().joinToString("") { "%02x".format(it) }
+                }
+                out[uri] = hex
+            } catch (t: Throwable) {
+                Log.w(TAG, "Could not sample $uri", t)
+            }
+        }
+        return out
+    }
+
+    /**
      * Hands a file to whichever installed app claims its type.
      *
      * The uri is a `content://` one from MediaStore, so the read grant has to
@@ -301,8 +449,15 @@ class MediaStorePlugin(
      */
     private fun copyToCache(uri: String?, name: String?): String? {
         if (uri.isNullOrEmpty()) return null
-        val dir = java.io.File(context.cacheDir, "doc_view")
-        dir.listFiles()?.forEach { it.delete() }
+        // One sub-folder per copy, so two documents opened close together
+        // can't delete each other's file. Copies older than ten minutes are
+        // dropped, which keeps the cache from growing.
+        val base = java.io.File(context.cacheDir, "doc_view")
+        val cutoff = System.currentTimeMillis() - 10 * 60 * 1000L
+        base.listFiles()?.forEach { old ->
+            if (old.lastModified() < cutoff) old.deleteRecursively()
+        }
+        val dir = java.io.File(base, "${System.nanoTime()}")
         dir.mkdirs()
 
         val safeName = (name ?: "document")
@@ -394,7 +549,7 @@ class MediaStorePlugin(
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return emptyList()
 
         val manager = context.getSystemService(Context.STORAGE_SERVICE)
-            as android.os.storage.StorageManager
+            as? android.os.storage.StorageManager ?: return emptyList()
 
         return manager.storageVolumes
             .filter { it.isRemovable && it.state == android.os.Environment.MEDIA_MOUNTED }
@@ -511,8 +666,12 @@ class MediaStorePlugin(
             "archive" -> byExtension(ARCHIVE_EXT)
             "apk" -> byExtension(APK_EXT)
             "download" ->
-                "$sizeGuard AND ${MediaStore.Files.FileColumns.RELATIVE_PATH} LIKE ?" to
-                    arrayOf("Download%")
+                if (HAS_RELATIVE_PATH) {
+                    "$sizeGuard AND ${MediaStore.Files.FileColumns.RELATIVE_PATH} LIKE ?" to
+                        arrayOf("Download%")
+                } else {
+                    "$sizeGuard AND $PATH_COLUMN LIKE ?" to arrayOf("%/Download/%")
+                }
             // "all" and anything unrecognised: every indexed file with content.
             else -> sizeGuard to null
         }

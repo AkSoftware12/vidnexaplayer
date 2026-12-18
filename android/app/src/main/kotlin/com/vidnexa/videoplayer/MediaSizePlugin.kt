@@ -36,6 +36,7 @@ class MediaSizePlugin(
                 // A cursor over the whole library: off the main thread so a
                 // large gallery does not stall the UI while it is read.
                 "imageSizes" -> PluginWorker.run(result, "media_size_failed") { imageSizes() }
+                "videoSizes" -> PluginWorker.run(result, "media_size_failed") { videoSizes() }
                 else -> result.notImplemented()
             }
         }
@@ -77,6 +78,39 @@ class MediaSizePlugin(
             Log.w(TAG, "imageSizes query failed", error)
         }
 
+        return sizes
+    }
+
+    /**
+     * Same as [imageSizes] for videos (Smart Cleanup sizes every video, and
+     * `AssetEntity.file` would copy each one into the cache to stat it).
+     */
+    private fun videoSizes(): Map<String, Long> {
+        val sizes = HashMap<String, Long>()
+        val collection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
+        } else {
+            MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+        }
+        try {
+            context.contentResolver.query(
+                collection,
+                arrayOf(MediaStore.Video.Media._ID, MediaStore.Video.Media.SIZE),
+                null,
+                null,
+                null,
+            )?.use { cursor ->
+                val idColumn = cursor.getColumnIndexOrThrow(MediaStore.Video.Media._ID)
+                val sizeColumn = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.SIZE)
+                while (cursor.moveToNext()) {
+                    val size = cursor.getLong(sizeColumn)
+                    if (size <= 0L) continue
+                    sizes[cursor.getLong(idColumn).toString()] = size
+                }
+            }
+        } catch (error: Exception) {
+            Log.w(TAG, "videoSizes query failed", error)
+        }
         return sizes
     }
 

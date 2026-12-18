@@ -172,20 +172,22 @@ class EqProfileSheet extends StatelessWidget {
   Future<void> _import(
       BuildContext context, AudioEffectsService service) async {
     final messenger = ScaffoldMessenger.of(context);
+    // Strings are read before the awaits: the sheet may be closed by then.
+    final emptyLabel = _tOnce(context, 'eq_profiles_clipboard_empty');
+    final failedLabel = _tOnce(context, 'eq_profiles_import_failed');
+    final importedLabel = _tOnce(context, 'eq_profiles_imported');
     final data = await Clipboard.getData(Clipboard.kTextPlain);
     final text = data?.text?.trim();
     if (text == null || text.isEmpty) {
-      messenger.showSnackBar(
-        SnackBar(content: Text(_tOnce(context, 'eq_profiles_clipboard_empty'))),
-      );
+      messenger.showSnackBar(SnackBar(content: Text(emptyLabel)));
       return;
     }
     final imported = await service.importProfile(text);
     messenger.showSnackBar(
       SnackBar(
         content: Text(imported == null
-            ? _tOnce(context, 'eq_profiles_import_failed')
-            : '${_tOnce(context, 'eq_profiles_imported')} "${imported.name}"'),
+            ? failedLabel
+            : '$importedLabel "${imported.name}"'),
       ),
     );
   }
@@ -339,6 +341,9 @@ class _ProfileTile extends StatelessWidget {
     String action,
   ) async {
     final messenger = ScaffoldMessenger.of(context);
+    // Read before any await: the tile may be rebuilt away by then.
+    final updatedLabel = _tOnce(context, 'eq_profiles_updated');
+    final shareSubject = _tOnce(context, 'eq_share_subject');
 
     switch (action) {
       case 'apply':
@@ -346,9 +351,7 @@ class _ProfileTile extends StatelessWidget {
       case 'overwrite':
         await service.updateProfile(profile);
         messenger.showSnackBar(
-          SnackBar(
-              content: Text(
-                  '${_tOnce(context, 'eq_profiles_updated')} "${profile.name}"')),
+          SnackBar(content: Text('$updatedLabel "${profile.name}"')),
         );
       case 'rename':
         final name = await _promptName(context, profile.name);
@@ -364,8 +367,7 @@ class _ProfileTile extends StatelessWidget {
         await SharePlus.instance.share(
           ShareParams(
             text: service.exportProfile(profile),
-            subject:
-                '${_tOnce(context, 'eq_share_subject')} — ${profile.name}',
+            subject: '$shareSubject — ${profile.name}',
           ),
         );
       case 'delete':

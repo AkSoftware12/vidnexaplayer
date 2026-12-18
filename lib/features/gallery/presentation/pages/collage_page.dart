@@ -148,6 +148,7 @@ class _CollagePageState extends State<CollagePage> {
           y >= cell.top &&
           y < cell.top + cell.height;
       if (!inside) continue;
+      if (!mounted) return;
 
       final updated = await Navigator.push<CollageAdjustment>(
         context,

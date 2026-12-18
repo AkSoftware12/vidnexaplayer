@@ -13,6 +13,7 @@ These ids must match Play Console exactly. They are declared once, in
 |---|---|---|---|
 | Yearly subscription | `premium` | `yearly` | SUBS (auto-renewing) |
 | Lifetime unlock | `lifetime` | — | INAPP (one-time, non-consumable) |
+| Monthly subscription (optional) | `premium` | `monthly` | SUBS — its card appears only once this base plan exists |
 
 Prices are never hardcoded. Everything the paywall shows comes from
 `ProductDetails.price`, which Play returns already formatted for the user's
@@ -72,6 +73,12 @@ cost real money.
    currency-formatted price, Lifetime is pre-selected and badged *BEST VALUE*.
    If the prices are missing, check logcat for
    `BillingService: products not found on Play`.
+
+1b. **Free vs Premium table and badges.** The table sits between the
+   benefits and the plans. The Yearly card shows *सबसे सस्ता / LOWEST PRICE*
+   only when Play's prices make it true (`BillingService.isYearlyCheapest`).
+   Each card's period ("/year", "/mo", "/3 months") and the terms text come
+   from the base plan's `billingPeriod` in Play, not from its id.
 
 2. **Terms text swaps.** Tap *Yearly* — the terms mention automatic renewal.
    Tap *Lifetime* — they say a single payment, nothing renews. The renewal

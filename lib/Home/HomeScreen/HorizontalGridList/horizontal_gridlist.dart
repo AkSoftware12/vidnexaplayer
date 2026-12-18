@@ -2,7 +2,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:photo_manager/photo_manager.dart';
 import 'package:provider/provider.dart';
-import '../../../NetWork Stream/stream_video.dart';
 import '../../../NotifyListeners/LanguageProvider/home_strings.dart';
 import '../../../NotifyListeners/LanguageProvider/language_provider.dart';
 import '../../../Utils/app_palette.dart';
@@ -132,21 +131,6 @@ class _HorizontalGridListState extends State<HorizontalGridList> {
             MaterialPageRoute(
               settings: const RouteSettings(name: 'StatusSaverScreen'),
               builder: (context) => const StatusSaverHomePage(),
-            ),
-          ),
-        ),
-        PropertyTypeModel(
-          imageUrl: 'assets/link.img.png',
-          text: 'home_cat_network',
-          color: Colors.blueAccent,
-          color2: Colors.lightBlueAccent,
-          mb: '3.2 GB',
-          count: 27,
-          open: (context) => Navigator.push(
-            context,
-            MaterialPageRoute(
-              settings: const RouteSettings(name: 'NetworkStreamScreen'),
-              builder: (context) => const VideoPlayerStream(),
             ),
           ),
         ),

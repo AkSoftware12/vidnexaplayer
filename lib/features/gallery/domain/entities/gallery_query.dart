@@ -59,7 +59,7 @@ enum PhotoColor {
 /// A structured description of what the user is looking for.
 ///
 /// Every field is an independent filter and callers combine as many as apply —
-/// the same design as `VideoSearchQuery` in `features/voice_search`, whose
+/// the same design as `VideoSearchQuery` in `domain/search_parser`, whose
 /// parser produces the shared facets here. The photo-only facets
 /// ([orientation], [source], [tone], [color]) are what this adds.
 ///

@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
-import '../../../voice_search/data/datasources/speech_recognition_datasource.dart';
 import '../../domain/entities/gallery_query.dart';
 import '../../domain/entities/photo_entity.dart';
 import '../../domain/parser/gallery_query_parser.dart';
@@ -11,24 +10,19 @@ import '../services/photo_signature_service.dart';
 
 /// Drives smart search.
 ///
-/// Reuses `features/voice_search`'s [SpeechRecognitionDatasource] for the
-/// microphone — it already handles permission and turns the plugin's raw error
-/// codes into readable messages — and its command parser, through
-/// [GalleryQueryParser], for dates, folders, sizes and extensions.
+/// Typed text goes through [GalleryQueryParser] for dates, folders, sizes and
+/// extensions.
 class PhotoSearchController extends ChangeNotifier {
   PhotoSearchController({
     required this.repository,
-    SpeechRecognitionDatasource? speech,
     GalleryQueryParser? parser,
-  })  : _speech = speech ?? SpeechRecognitionDatasource(),
-        _parser = parser ?? GalleryQueryParser();
+  }) : _parser = parser ?? GalleryQueryParser();
 
   /// Long enough that typing a word does not run a filter pass per keystroke,
   /// short enough to feel immediate.
   static const _debounce = Duration(milliseconds: 320);
 
   final GalleryRepository repository;
-  final SpeechRecognitionDatasource _speech;
   final GalleryQueryParser _parser;
 
   final PhotoSignatureService _signatures = PhotoSignatureService.instance;
@@ -65,16 +59,6 @@ class PhotoSearchController extends ChangeNotifier {
   bool _hasSearched = false;
   bool get hasSearched => _hasSearched;
 
-  bool _listening = false;
-  bool get listening => _listening;
-
-  String? _speechError;
-  String? get speechError => _speechError;
-
-  /// Live partial transcript while the mic is open.
-  String _partial = '';
-  String get partial => _partial;
-
   void onTextChanged(String text) {
     _rawText = text;
     _debounceTimer?.cancel();
@@ -82,8 +66,7 @@ class PhotoSearchController extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Runs immediately, skipping the debounce — for the keyboard's search key
-  /// and for a finished voice result.
+  /// Runs immediately, skipping the debounce — for the keyboard's search key.
   Future<void> submit(String text) async {
     _debounceTimer?.cancel();
     _rawText = text;
@@ -109,58 +92,7 @@ class PhotoSearchController extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> toggleMic() async {
-    if (_listening) {
-      await _speech.stop();
-      _listening = false;
-      notifyListeners();
-      return;
-    }
-
-    _speechError = null;
-    _partial = '';
-    // The speech plugin keeps calling back after the page is gone: dispose()
-    // stops the recognizer, which delivers a final result and a "done" status
-    // to these closures. Each one bails out once the controller is disposed.
-    final result = await _speech.startListening(
-      onResult: (text, isFinal) {
-        if (_disposed) return;
-        _partial = text;
-        if (isFinal) {
-          _listening = false;
-          _partial = '';
-          submit(text);
-        } else {
-          notifyListeners();
-        }
-      },
-      onDone: () {
-        if (_disposed) return;
-        _listening = false;
-        notifyListeners();
-      },
-      onError: (message) {
-        if (_disposed) return;
-        _listening = false;
-        _speechError = message;
-        notifyListeners();
-      },
-    );
-
-    // The page closed while the mic was starting (e.g. during the permission
-    // dialog): dispose() already ran its stop(), so close the session that
-    // has just opened instead of leaving the mic on.
-    if (_disposed) {
-      if (result == SpeechStartResult.listening) unawaited(_speech.stop());
-      return;
-    }
-
-    _listening = result == SpeechStartResult.listening;
-    if (!_listening) _speechError = _messageFor(result);
-    notifyListeners();
-  }
-
-  /// Safety net for every async path in this class (search, indexing, mic):
+  /// Safety net for every async path in this class (search, indexing):
   /// a late completion after the page closed must not notify a disposed
   /// notifier.
   @override
@@ -173,7 +105,6 @@ class PhotoSearchController extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _debounceTimer?.cancel();
-    _speech.stop();
     super.dispose();
   }
 
@@ -244,12 +175,4 @@ class PhotoSearchController extends ChangeNotifier {
       notifyListeners();
     }
   }
-
-  String? _messageFor(SpeechStartResult result) => switch (result) {
-        SpeechStartResult.listening => null,
-        SpeechStartResult.permissionDenied => 'mic_permission_denied',
-        SpeechStartResult.permissionPermanentlyDenied =>
-          'mic_permission_blocked',
-        SpeechStartResult.unavailable => 'mic_unavailable',
-      };
 }

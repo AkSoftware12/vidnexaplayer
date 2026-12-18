@@ -19,6 +19,8 @@ enum GalleryTool {
   junkCleaner('junk', 3, GalleryToolGroup.organise),
   upscale('upscale', 5, GalleryToolGroup.organise),
   collage('collage', 5, GalleryToolGroup.create),
+  // Right after Auto collage in CREATE & EDIT (order here = order on screen).
+  statusVideo('status_video', 9, GalleryToolGroup.create),
   textOnPhoto('text', 6, GalleryToolGroup.create),
   filters('filters', 8, GalleryToolGroup.create);
 
@@ -38,6 +40,8 @@ enum GalleryTool {
   /// the Tools tab already knows how to present one that is not built yet.
   bool get isReady => true;
 
+  /// Each tool once, in declaration order (a Set, so a tool can never be
+  /// listed twice on the Tools tab).
   static List<GalleryTool> inGroup(GalleryToolGroup group) =>
-      GalleryTool.values.where((tool) => tool.group == group).toList();
+      GalleryTool.values.where((tool) => tool.group == group).toSet().toList();
 }

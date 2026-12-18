@@ -8,19 +8,11 @@ const _table = 'photo_signature';
 
 /// Raw sqflite access for the gallery's per-photo signatures.
 ///
-/// Owns its own database file rather than adding a table to
-/// `vidnexa_video_index.db`. The blueprint originally proposed sharing that
-/// file so search could join metadata against signatures in one query — but
-/// the grid reads MediaStore directly and never touches the index, and smart
-/// search can intersect two indexed id sets in Dart just as cheaply. That left
-/// only the cost: a shared version ladder, where every gallery schema change
-/// bumps a number another feature owns, and one module reaching into the
-/// other's connection. Separate files, no coupling.
+/// Owns its own database file.
 ///
 /// Schema and SQL live here; the pixel maths lives in
 /// `photo_signature_worker.dart`; the scan that drives both lives in
-/// `PhotoSignatureService`. One job each, the same split
-/// `features/voice_search` uses.
+/// `PhotoSignatureService`. One job each.
 class PhotoSignatureDatabase {
   PhotoSignatureDatabase._();
 

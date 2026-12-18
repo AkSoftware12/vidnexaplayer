@@ -17,14 +17,13 @@ import 'package:videoplayer/Utils/internet_banner.dart';
 import 'package:videoplayer/Utils/rating_popup.dart';
 import '../../Billing/billing_service.dart';
 import '../../Billing/paywall_screen.dart';
+import '../../Billing/premium_launch_popup.dart';
 import '../../NotifyListeners/LanguageProvider/paywall_strings.dart';
+import '../../NotifyListeners/LanguageProvider/profile_strings.dart';
 import '../../DarkMode/theme_settings_section.dart';
 import '../../Utils/app_palette.dart';
 import '../../DeviceSpace/device_space.dart';
-import '../../features/voice_search/presentation/pages/voice_search_page.dart';
-import '../../features/voice_search/presentation/services/video_index_service.dart';
 import '../../LocalMusic/MiniPlayer/mini_player.dart';
-import '../../NetWork Stream/stream_video.dart';
 import '../../Notification/notification.dart';
 import '../../Notification/notification_store.dart';
 import '../../NotifyListeners/AppBar/app_bar_color.dart';
@@ -48,6 +47,11 @@ import '../HomeScreen/home2.dart';
 import '../Me/me.dart';
 import '../OfflineMusic/offline_music_tab.dart';
 import '../../Notification/new_media_digest.dart';
+import '../../features/themes/theme_strings.dart';
+import '../../features/themes/themes_entry.dart';
+import '../../features/themes/themes_new_badge.dart';
+import '../../features/themes/theme_backdrop.dart';
+import '../../features/themes/app_theme_controller.dart';
 
 class HomeBottomNavigation extends StatefulWidget {
   final int bottomIndex;
@@ -122,6 +126,10 @@ class _HomeBottomNavigationState extends State<HomeBottomNavigation> {
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       await Future.delayed(const Duration(milliseconds: 900));
       if (!mounted) return;
+      // The launch Premium sheet goes first (it has its own rules); when it
+      // shows, the review request waits for another session.
+      final premiumShown = await PremiumLaunchPopup.maybeShow(context);
+      if (!mounted || premiumShown) return;
       await RatingPopup.onAppOpen(context);
     });
 
@@ -132,11 +140,6 @@ class _HomeBottomNavigationState extends State<HomeBottomNavigation> {
       if (!mounted) return;
       Provider.of<AppBarColorProvider>(context, listen: false).loadColor();
     });
-
-    // Fire-and-forget: builds/refreshes the local voice-search video index in
-    // the background. Never blocks the first frame, never throws — see
-    // VideoIndexService.ensureIndexed for the throttling/diffing logic.
-    unawaited(VideoIndexService.instance.ensureIndexed());
 
     // A tap on the evening "new photos & videos" reminder lands on Gallery —
     // whether it launched the app (taken here) or arrived while it was open.
@@ -307,14 +310,6 @@ class _HomeBottomNavigationState extends State<HomeBottomNavigation> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            // Native only, at the top: the title, text and divider sit
-            // between it and the buttons. Collapses to nothing for premium
-            // users or when no ad is ready.
-            const HybridAdSlot(
-              templateType: TemplateType.small,
-              sequence: [AdKind.native],
-              padding: EdgeInsets.only(bottom: 12),
-            ),
             // Icon in soft red circle
             Container(
               padding: EdgeInsets.all(12.sp),
@@ -475,7 +470,8 @@ class _HomeBottomNavigationState extends State<HomeBottomNavigation> {
           flexibleSpace: SizedBox.expand(
             child: DecoratedBox(
               decoration: BoxDecoration(
-                gradient: AppPalette.isDark
+                // A new app theme: its own glow fading into its page colour.
+                gradient: ThemeBackdrop.appBarGradient() ?? (AppPalette.isDark
                     ? LinearGradient(
                         begin: Alignment.topCenter,
                         end: Alignment.bottomCenter,
@@ -500,11 +496,13 @@ class _HomeBottomNavigationState extends State<HomeBottomNavigation> {
                           AppPalette.surface,
                         ],
                         stops: const [0.0, 0.15, 0.25, 0.40, 0.55, 0.70, 0.82],
-                      ),
+                      )),
               ),
             ),
           ),
-          systemOverlayStyle: SystemUiOverlayStyle.light,
+          systemOverlayStyle: AppPalette.hasThemeRoles && !AppPalette.isDark
+              ? SystemUiOverlayStyle.dark
+              : SystemUiOverlayStyle.light,
           title: Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
@@ -581,12 +579,12 @@ class _HomeBottomNavigationState extends State<HomeBottomNavigation> {
                       onTap: () => openKidsMode(context),
                       child: Container(
                         decoration: BoxDecoration(
-                          color: Colors.grey.shade100,
-                          border: Border.all(color: const Color(0xFFDDE3EE)),
+                          color: _headerButtonFill,
+                          border: Border.all(color: _headerButtonBorder),
                           borderRadius: BorderRadius.circular(12),
                         ),
                         padding: const EdgeInsets.all(8),
-                        child: const Icon(Icons.child_care_rounded, color: Colors.black),
+                        child: Icon(Icons.child_care_rounded, color: _headerButtonIcon),
                       ),
                     ),
                   ),
@@ -652,31 +650,6 @@ class _HomeBottomNavigationState extends State<HomeBottomNavigation> {
                     const SizedBox(width: 8),
                   ],
 
-                  // 🎤 Voice search — offline local video search by spoken
-                  // command (Hindi/Hinglish/English). See features/voice_search.
-                  GestureDetector(
-                    onTap: () {
-                      Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          settings: const RouteSettings(name: 'VoiceSearchScreen'),
-                          builder: (context) => const VoiceSearchPage(),
-                        ),
-                      );
-                    },
-                    child: Container(
-                      decoration: BoxDecoration(
-                        color: Colors.grey.shade100,
-                        // Faint outline so the pale button keeps its shape on the
-                        // light end of the bar gradient.
-                        border: Border.all(color: const Color(0xFFDDE3EE)),
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      padding: const EdgeInsets.all(8),
-                      child: const Icon(Icons.mic_none_rounded, color: Colors.black),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
 
                   // 🌐 Language — quick access to the same picker as the drawer.
                   Stack(
@@ -685,14 +658,14 @@ class _HomeBottomNavigationState extends State<HomeBottomNavigation> {
                         onTap: () => showLanguagePickerSheet(context),
                         child: Container(
                           decoration: BoxDecoration(
-                            color: Colors.grey.shade100,
+                            color: _headerButtonFill,
                             // Faint outline so the pale button keeps its shape on the
                             // light end of the bar gradient.
-                            border: Border.all(color: const Color(0xFFDDE3EE)),
+                            border: Border.all(color: _headerButtonBorder),
                             borderRadius: BorderRadius.circular(12),
                           ),
                           padding: const EdgeInsets.all(8),
-                          child: const Icon(Icons.language_rounded, color: Colors.black),
+                          child: Icon(Icons.language_rounded, color: _headerButtonIcon),
                         ),
                       ),
                     ],
@@ -712,15 +685,15 @@ class _HomeBottomNavigationState extends State<HomeBottomNavigation> {
                         },
                         child: Container(
                           decoration: BoxDecoration(
-                            color: Colors.grey.shade100,
+                            color: _headerButtonFill,
                             // Faint outline so the pale button keeps its shape on the
                             // light end of the bar gradient.
-                            border: Border.all(color: const Color(0xFFDDE3EE)),
+                            border: Border.all(color: _headerButtonBorder),
                             borderRadius: BorderRadius.circular(12),
                           ),
                           padding: const EdgeInsets.all(8),
-                          child: const Icon(Icons.notifications_none,
-                              color: Colors.black),
+                          child: Icon(Icons.notifications_none,
+                              color: _headerButtonIcon),
                         ),
                       ),
                       // Unread count, straight from the store. Rebuilds on its
@@ -774,8 +747,9 @@ class _HomeBottomNavigationState extends State<HomeBottomNavigation> {
 
         body: Stack(
           children: [
-            Container(
-              decoration: BoxDecoration(color: AppPalette.surface),
+            // The page colour, or a new theme's gradient and background
+            // animation (Home draws over it with a transparent page).
+            ThemeBackdrop(
               child: Center(
                 child: _getPage(currentPage),
               ),
@@ -825,6 +799,15 @@ class _HomeBottomNavigationState extends State<HomeBottomNavigation> {
       ),
     );
   }
+
+  // Header squares (Kids, Language, Bell): pale with a black glyph as before;
+  // with a new app theme, its card and icon colours.
+  Color get _headerButtonFill =>
+      AppPalette.hasThemeRoles ? AppPalette.card : Colors.grey.shade100;
+  Color get _headerButtonBorder =>
+      AppPalette.hasThemeRoles ? AppPalette.border : const Color(0xFFDDE3EE);
+  Color get _headerButtonIcon =>
+      AppPalette.hasThemeRoles ? AppPalette.icon : Colors.black;
 
   void _onTabChanged(int position) {
     setState(() {
@@ -933,7 +916,9 @@ class CustomBottomBarState extends State<CustomBottomBar> {
       },
       backgroundColor: ColorSelect.maineColor2,
       selectedItemColor: ColorSelect.textcolor,
-      unselectedItemColor: Colors.grey,
+      unselectedItemColor:
+          AppThemeController.instance.effectiveSpecial?.onBottomBarMuted ??
+              Colors.grey,
       showUnselectedLabels: true,
       type: BottomNavigationBarType.fixed,
       selectedLabelStyle: (TextStyle(
@@ -988,9 +973,14 @@ class CustomBottomBarState extends State<CustomBottomBar> {
       );
     }
 
+    // The round Home button takes the app theme's own colours.
+    final t = AppThemeController.instance.effectiveSpecial;
     return BottomNavigationBarItem(
-      icon: circle(Colors.transparent, Colors.grey),
-      activeIcon: circle(ColorSelect.maineColor, Colors.white),
+      icon: circle(Colors.transparent, t?.onBottomBarMuted ?? Colors.grey),
+      activeIcon: circle(
+        t?.homeButton ?? ColorSelect.maineColor,
+        t?.onHomeButton ?? Colors.white,
+      ),
       label: label,
     );
   }
@@ -1032,6 +1022,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
   /// so the dark half of this file had never once been drawn.
   bool get isNightMode => Theme.of(context).brightness == Brightness.dark;
 
+  /// [classic] as before, or [themed] while one of the new app themes is on.
+  Color _c(Color classic, Color themed) =>
+      AppPalette.hasThemeRoles ? themed : classic;
+
 
 
 
@@ -1043,7 +1037,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     String t(String key) => AppStrings.t(lang, key);
 
     return Scaffold(
-      backgroundColor: isNightMode ? const Color(0xff0F172A) : const Color(0xffF6F8FC),
+      backgroundColor: _c(isNightMode ? const Color(0xff0F172A) : const Color(0xffF6F8FC), AppPalette.surface),
       body: SafeArea(
         child: Column(
           children: [
@@ -1126,28 +1120,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           builder: (context) => const HomeBottomNavigation(
                             bottomIndex: HomeBottomNavigation.musicTab,
                           ),
-                        ),
-                      );
-                    },
-                  ),
-
-                  _buildSettingsTile(
-                    context,
-                    iconWidget: Image.asset(
-                      'assets/link.img.png',
-                      width: 15.w,
-                      height: 15.w,
-                      color: Colors.white,
-                    ),
-                    iconBg: const Color(0xff2563EB),
-                    title: t('drawer_vidstream'),
-                    subtitle: t('drawer_vidstream_sub'),
-                    onTap: () {
-                      Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          settings: const RouteSettings(name: 'NetworkStreamScreen'),
-                          builder: (context) => const VideoPlayerStream(),
                         ),
                       );
                     },
@@ -1246,6 +1218,21 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
                   const SizedBox(
                     height: 10,
+                  ),
+
+                  // Themes: after the accent colours, before Language.
+                  _buildSettingsTile(
+                    context,
+                    iconWidget: ThemesRowIcon(size: 34.w, radius: 10.r),
+                    iconBg: Colors.transparent,
+                    title: ThemeStrings.t(lang, 'tm_title'),
+                    subtitle: ThemeStrings.t(lang, 'tm_row_sub'),
+                    badge: const ThemesNewBadge(),
+                    onTap: () {
+                      // Close the drawer first, like the equalizer tile.
+                      Navigator.pop(context);
+                      openThemesPage(context);
+                    },
                   ),
 
                   _buildSettingsTile(
@@ -1411,7 +1398,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               height: 32.h,
               width: 32.h,
               decoration: BoxDecoration(
-                color: isNightMode ? const Color(0xff1E293B) : Colors.white,
+                color: _c(isNightMode ? const Color(0xff1E293B) : Colors.white, AppPalette.card),
                 borderRadius: BorderRadius.circular(10.r),
                 boxShadow: [
                   BoxShadow(
@@ -1423,7 +1410,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
               child: Icon(
                 Icons.close_rounded,
-                color: isNightMode ? Colors.white : Colors.black87,
+                color: _c(isNightMode ? Colors.white : Colors.black87, AppPalette.icon),
                 size: 16.sp,
               ),
             ),
@@ -1488,15 +1475,21 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       fontWeight: FontWeight.w700,
                     )).copyWith(fontFamily: 'RadioCanada'),
                 ),
-                SizedBox(height: 4.h),
-                Text(
-                  'Premium Member',
-                  style: (TextStyle(
-                      color: Colors.white70,
-                      fontSize: 10.sp,
-                      fontWeight: FontWeight.w600,
-                    )).copyWith(fontFamily: 'OpenSans'),
-                ),
+                // Only for real subscribers: a "Premium Member" label on a
+                // free account is a misleading claim about what they have.
+                if (context.watch<BillingService>().isPremium) ...[
+                  SizedBox(height: 4.h),
+                  Text(
+                    ProfileStrings.t(
+                        context.watch<LocaleProvider>().locale.languageCode,
+                        'profile_premium_member'),
+                    style: (TextStyle(
+                        color: Colors.white70,
+                        fontSize: 10.sp,
+                        fontWeight: FontWeight.w600,
+                      )).copyWith(fontFamily: 'OpenSans'),
+                  ),
+                ],
               ],
             ),
           ),
@@ -1563,7 +1556,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       fontFamily: 'Outfit',
                       fontSize: 13.sp,
                       fontWeight: FontWeight.w700,
-                      color: isNightMode ? Colors.white : const Color(0xFF111827),
+                      color: _c(isNightMode ? Colors.white : const Color(0xFF111827), AppPalette.textH),
                     ),
                   ),
                   SizedBox(height: 2.h),
@@ -1574,7 +1567,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     style: TextStyle(
                       fontFamily: 'Outfit',
                       fontSize: 10.sp,
-                      color: isNightMode ? Colors.white70 : const Color(0xFF6B7280),
+                      color: _c(isNightMode ? Colors.white70 : const Color(0xFF6B7280), AppPalette.textB),
                     ),
                   ),
                 ],
@@ -1610,7 +1603,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       child: Text(
         title,
         style: (TextStyle(
-            color: isNightMode ? Colors.white : const Color(0xff0F172A),
+            color: _c(isNightMode ? Colors.white : const Color(0xff0F172A), AppPalette.textH),
             fontSize: 11.sp,
             fontWeight: FontWeight.w700,
           )).copyWith(fontFamily: 'OpenSans'),
@@ -1631,7 +1624,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     return Container(
       margin: EdgeInsets.only(bottom: 8.h),
       decoration: BoxDecoration(
-        color: isNightMode ? const Color(0xff1E293B) : Colors.white,
+        color: _c(isNightMode ? const Color(0xff1E293B) : Colors.white, AppPalette.card),
         borderRadius: BorderRadius.circular(14.r),
         boxShadow: [
           BoxShadow(
@@ -1670,7 +1663,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: (TextStyle(
-                    color: isNightMode ? Colors.white : const Color(0xff111827),
+                    color: _c(isNightMode ? Colors.white : const Color(0xff111827), AppPalette.textH),
                     fontSize: 11.5.sp,
                     fontWeight: FontWeight.w700,
                   )).copyWith(fontFamily: 'OpenSans'),
@@ -1684,7 +1677,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
           style: (TextStyle(
-              color: isNightMode ? Colors.white70 : Colors.grey.shade600,
+              color: _c(isNightMode ? Colors.white70 : Colors.grey.shade600, AppPalette.textB),
               fontSize: 9.5.sp,
               fontWeight: FontWeight.w500,
             )).copyWith(fontFamily: 'OpenSans'),
@@ -1692,7 +1685,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         trailing: Icon(
           Icons.arrow_forward_ios_rounded,
           size: 12.sp,
-          color: isNightMode ? Colors.white54 : Colors.grey.shade500,
+          color: _c(isNightMode ? Colors.white54 : Colors.grey.shade500, AppPalette.textS),
         ),
         onTap: onTap,
       ),
@@ -1705,7 +1698,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       width: double.infinity,
       padding: EdgeInsets.symmetric(horizontal: 12.w, vertical: 10.h),
       decoration: BoxDecoration(
-        color: isNightMode ? const Color(0xff1E293B) : Colors.white,
+        color: _c(isNightMode ? const Color(0xff1E293B) : Colors.white, AppPalette.card),
         borderRadius: BorderRadius.circular(14.r),
         boxShadow: [
           BoxShadow(
@@ -1725,7 +1718,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           Text(
             'Version : ${widget.currentVersion}',
             style: (TextStyle(
-                color: isNightMode ? Colors.white70 : Colors.grey.shade700,
+                color: _c(isNightMode ? Colors.white70 : Colors.grey.shade700, AppPalette.textB),
                 fontSize: 9.5.sp,
                 fontWeight: FontWeight.w600,
               )).copyWith(fontFamily: 'RadioCanada'),

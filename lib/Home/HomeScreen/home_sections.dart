@@ -7,18 +7,15 @@ import 'package:provider/provider.dart';
 
 import '../../Billing/billing_service.dart';
 import '../../Billing/paywall_screen.dart';
-import '../../DirectoryFolder/file_browser/wireless_transfer_page.dart';
 import '../../DirectoryFolder/media_store/duplicates_page.dart';
 import '../../DirectoryFolder/media_store/media_list_page.dart';
 import '../../DirectoryFolder/media_store/media_store.dart';
 import '../../DirectoryFolder/media_store/storage_analyzer_page.dart';
 import '../../LockScreen/LockScreen/lock_screen.dart';
-import '../../NetWork Stream/stream_video.dart';
 import '../../NotifyListeners/LanguageProvider/app_strings.dart';
 import '../../NotifyListeners/LanguageProvider/equalizer_strings.dart';
 import '../../NotifyListeners/LanguageProvider/home_strings.dart';
 import '../../NotifyListeners/LanguageProvider/language_provider.dart';
-import '../../NotifyListeners/LanguageProvider/misc_strings.dart';
 import '../../StatusSaverScreen/whatsapp_download.dart';
 import '../../Utils/app_palette.dart';
 import '../../VideoPLayer/4kPlayer/4k_player.dart';
@@ -26,14 +23,22 @@ import '../../VideoPLayer/Resume/playback_position_store.dart';
 import '../../VideoPLayer/VideoList/video_list.dart';
 import '../../ads/ads_manager.dart';
 import '../../features/equalizer/presentation/equalizer_page.dart';
-import '../../features/voice_search/presentation/pages/voice_search_page.dart';
 import '../HomeBottomnavigation/home_bottomNavigation.dart';
 import '../Me/me.dart' show openCastSettings;
+import 'folder_colors.dart';
 import 'folder_style.dart';
 import 'home2.dart' show VideoProvider;
+import '../../NotifyListeners/LanguageProvider/feature_strings.dart';
+import '../../VideoPLayer/Resume/watch_history.dart';
+import '../../features/series/episode_parser.dart';
+import '../../features/series/series_pages.dart';
+import '../../features/series/series_repository.dart';
 import '../../features/tools/tool_launch.dart';
 import '../../features/tools/tool_strings.dart';
 import '../../features/sleep/sleep_service.dart';
+import '../../features/cleanup/clean_strings.dart';
+import '../../features/cleanup/home_media_extras.dart';
+import '../../features/themes/themes_entry.dart';
 
 // The Home screen's sections below the banner: WhatsApp statuses, the video
 // to pick up again, a few folders, the premium card, and the Media and
@@ -47,12 +52,16 @@ class HomeSectionHeader extends StatelessWidget {
     super.key,
     required this.title,
     this.leading,
+    this.trailing,
     this.action,
     this.onAction,
   });
 
   final String title;
   final Widget? leading;
+
+  /// Shown just before [action], e.g. a view toggle.
+  final Widget? trailing;
   final String? action;
   final VoidCallback? onAction;
 
@@ -66,6 +75,8 @@ class HomeSectionHeader extends StatelessWidget {
           Expanded(
             child: Text(
               title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
               style: TextStyle(
                 fontFamily: 'Poppins',
                 fontSize: 17,
@@ -74,19 +85,32 @@ class HomeSectionHeader extends StatelessWidget {
               ),
             ),
           ),
+          if (trailing != null) ...[trailing!, const SizedBox(width: 8)],
           if (action != null)
-            GestureDetector(
-              onTap: onAction,
-              behavior: HitTestBehavior.opaque,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 4),
-                child: Text(
-                  action!,
-                  style: const TextStyle(
-                    fontFamily: 'Poppins',
-                    fontSize: 13.5,
-                    fontWeight: FontWeight.w600,
-                    color: Color(0xFF5B21B6),
+            Material(
+              color: const Color(0xFF5B21B6).withValues(alpha: 0.10),
+              shape: const StadiumBorder(),
+              child: InkWell(
+                onTap: onAction,
+                customBorder: const StadiumBorder(),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 6, 8, 6),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        action!,
+                        style: const TextStyle(
+                          fontFamily: 'Poppins',
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                          color: Color(0xFF5B21B6),
+                        ),
+                      ),
+                      const SizedBox(width: 2),
+                      const Icon(Icons.chevron_right_rounded,
+                          size: 18, color: Color(0xFF5B21B6)),
+                    ],
                   ),
                 ),
               ),
@@ -378,6 +402,12 @@ class _ContinueWatchingSectionState extends State<ContinueWatchingSection> {
     super.initState();
     SleepService.instance.load(); // moon icons on videos fallen asleep in
     PlaybackPositionStore.revision.addListener(_refresh);
+    WatchHistory.revision.addListener(_refresh);
+    SeriesRepository.instance.revision.addListener(_refresh);
+    // Series are found in the background, for the "Next episode" cards.
+    Future.delayed(const Duration(seconds: 3), () {
+      if (mounted) SeriesRepository.instance.load();
+    });
     // The recent list lives in preferences and nothing else on Home reads
     // it at start-up (the old Recently Played row did), so load it here —
     // otherwise this section is empty until a video is played this session.
@@ -389,6 +419,8 @@ class _ContinueWatchingSectionState extends State<ContinueWatchingSection> {
   @override
   void dispose() {
     PlaybackPositionStore.revision.removeListener(_refresh);
+    WatchHistory.revision.removeListener(_refresh);
+    SeriesRepository.instance.revision.removeListener(_refresh);
     super.dispose();
   }
 
@@ -396,12 +428,20 @@ class _ContinueWatchingSectionState extends State<ContinueWatchingSection> {
     if (!mounted) return;
     final ids = context.read<VideoProvider>().recentlyPlayed;
     final signature =
-        '${ids.join(',')}#${PlaybackPositionStore.revision.value}';
+        '${ids.join(',')}#${PlaybackPositionStore.revision.value}'
+        '#${WatchHistory.revision.value}#${SeriesRepository.instance.revision.value}';
     if (signature == _signature) return;
     _signature = signature;
 
-    final found =
-        await _loadResumables(ids, ContinueWatchingSection._maxCount);
+    // _refresh runs from listeners, so nothing above it would catch a throw.
+    List<_Resumable> found;
+    try {
+      found = await _loadResumables(ids, ContinueWatchingSection._maxCount);
+    } catch (e) {
+      debugPrint('[continue] loading resumables failed: $e');
+      if (signature == _signature) _signature = ''; // retry next change
+      return;
+    }
     if (mounted && signature == _signature) setState(() => _items = found);
   }
 
@@ -658,7 +698,12 @@ class _CwConfirmDialog extends StatelessWidget {
           children: [
             item.thumb == null
                 ? ColoredBox(color: AppPalette.raised)
-                : Image.memory(item.thumb!, fit: BoxFit.cover),
+                : Image.memory(
+                    item.thumb!,
+                    fit: BoxFit.cover,
+                    errorBuilder: (_, __, ___) =>
+                        ColoredBox(color: AppPalette.raised),
+                  ),
             // Many videos open on a black frame; the badge keeps the preview
             // reading as a video rather than an empty box.
             Center(
@@ -836,24 +881,76 @@ class _CwConfirmDialog extends StatelessWidget {
 /// Up to [limit] recently played videos that have a saved position, newest
 /// first, with thumbnails.
 Future<List<_Resumable>> _loadResumables(List<String> ids, int limit) async {
-  await PlaybackPositionStore.ensureLoaded();
+  await Future.wait([PlaybackPositionStore.ensureLoaded(), WatchHistory.ensureLoaded()]);
   final found = <_Resumable>[];
+  final shown = <String>{};
   for (final id in ids) {
     if (found.length >= limit) break;
     final position = PlaybackPositionStore.positionOf(id);
-    if (position == null) continue;
-    final asset = await AssetEntity.fromId(id);
+    if (position == null) {
+      // A finished episode: offer the one after it ("Next episode").
+      final next = _nextEpisodeAfter(id);
+      if (next == null || shown.contains(next.id) || ids.contains(next.id)) continue;
+      final thumb = await _safeThumb(next.asset);
+      shown.add(next.id);
+      found.add(_Resumable(next.asset, Duration.zero, thumb, isNextEpisode: true));
+      continue;
+    }
+    if (!shown.add(id)) continue;
+    // fromId goes through the same plugin as the thumbnail and can throw for
+    // a deleted or unreadable file; skip that one rather than fail the row.
+    AssetEntity? asset;
+    try {
+      asset = await AssetEntity.fromId(id);
+    } catch (e) {
+      debugPrint('[continue] asset lookup failed for $id: $e');
+    }
     if (asset == null) continue;
-    final thumb = await asset.thumbnailDataWithSize(
-      const ThumbnailSize(320, 180),
-      quality: 80,
-    );
+    final thumb = await _safeThumb(asset);
     found.add(_Resumable(asset, position, thumb));
   }
   return found;
 }
 
+/// A 320x180 thumbnail, or null when the platform can't decode a frame
+/// (corrupt or partly downloaded file): MediaMetadataRetriever then throws a
+/// "Thumbnail request error" PlatformException, which crashed the Home row.
+Future<Uint8List?> _safeThumb(AssetEntity asset) async {
+  try {
+    return await asset.thumbnailDataWithSize(
+      const ThumbnailSize(320, 180),
+      quality: 80,
+    );
+  } catch (e) {
+    debugPrint('[continue] thumbnail failed for ${asset.id}: $e');
+    return null;
+  }
+}
+
+/// The first not-yet-watched episode after [id], when [id] is a finished
+/// episode of a known series.
+SeriesEpisode? _nextEpisodeAfter(String id) {
+  if (!WatchHistory.isWatched(id)) return null;
+  final series = SeriesRepository.instance.seriesOf(id);
+  if (series == null) return null;
+  final i = series.episodes.indexWhere((e) => e.id == id);
+  if (i < 0) return null;
+  for (var j = i + 1; j < series.episodes.length; j++) {
+    final e = series.episodes[j];
+    if (e.status == EpisodeStatus.none) return e;
+    if (e.status == EpisodeStatus.partial) return null; // already in the row
+  }
+  return null;
+}
+
 void _resume(BuildContext context, _Resumable item) {
+  // An episode plays with its whole series, so the next one follows.
+  final series = SeriesRepository.instance.seriesOf(item.asset.id);
+  final episode = SeriesRepository.instance.episodeOf(item.asset.id);
+  if (series != null && episode != null) {
+    playSeriesEpisode(context, series, episode);
+    return;
+  }
   Navigator.push(
     context,
     MaterialPageRoute(
@@ -892,7 +989,12 @@ class _ResumeThumb extends StatelessWidget {
           children: [
             item.thumb == null
                 ? ColoredBox(color: AppPalette.raised)
-                : Image.memory(item.thumb!, fit: BoxFit.cover),
+                : Image.memory(
+                    item.thumb!,
+                    fit: BoxFit.cover,
+                    errorBuilder: (_, __, ___) =>
+                        ColoredBox(color: AppPalette.raised),
+                  ),
             Center(
               child: Container(
                 width: 28,
@@ -1023,7 +1125,10 @@ class _ResumeCard extends StatelessWidget {
               ),
             ),
             Text(
-              '${_clock(item.position)} / ${_clock(item.total)}',
+              item.isNextEpisode
+                  ? FeatureStrings.t(
+                      context.watch<LocaleProvider>().locale.languageCode, 'series_next_up')
+                  : '${_clock(item.position)} / ${_clock(item.total)}',
               style: TextStyle(
                 fontFamily: 'Poppins',
                 fontSize: 11.5,
@@ -1038,12 +1143,21 @@ class _ResumeCard extends StatelessWidget {
 }
 
 class _Resumable {
-  const _Resumable(this.asset, this.position, this.thumb);
+  const _Resumable(this.asset, this.position, this.thumb, {this.isNextEpisode = false});
   final AssetEntity asset;
   final Duration position;
   final Uint8List? thumb;
 
-  String get title => asset.title ?? '';
+  /// Not started yet: the episode after one that was finished.
+  final bool isNextEpisode;
+
+  EpisodeInfo? get episode => EpisodeParser.parse(asset.title ?? '');
+
+  /// "S02E04 · Mirzapur" for an episode, else the file name.
+  String get title {
+    final e = episode;
+    return e == null ? (asset.title ?? '') : '${e.code} · ${e.series}';
+  }
   Duration get total => Duration(seconds: asset.duration);
   Duration get remaining {
     final left = total - position;
@@ -1058,8 +1172,10 @@ class _Resumable {
 // ─────────────────────────────────────────────────────────────────────────────
 // Folders
 // ─────────────────────────────────────────────────────────────────────────────
-/// Every folder as a list; "See all" opens the same list on its own screen
-/// (with a grid view and the folder menu).
+/// Every folder as a list or a grid of 3 or 4 a row, colourful or normal —
+/// the switches by "See all" choose, and are remembered. "See all" opens the
+/// same folders on their own screen with the folder menu. A long press picks
+/// a folder's colour.
 class HomeFolderChips extends StatelessWidget {
   const HomeFolderChips({
     super.key,
@@ -1077,16 +1193,51 @@ class HomeFolderChips extends StatelessWidget {
     final folders = albums;
     if (folders.isEmpty) return const SizedBox.shrink();
 
-    return Column(
-      children: [
-        HomeSectionHeader(
-          title: HomeStrings.t(lang, 'home_folders'),
-          action: HomeStrings.t(lang, 'home_see_all'),
-          onAction: onSeeAll,
-        ),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: _hPad),
-          child: DecoratedBox(
+    return ListenableBuilder(
+      listenable: Listenable.merge([
+        HomeFolderView.columns,
+        HomeFolderView.colorful,
+        FolderColors.colors,
+      ]),
+      builder: (context, _) {
+        final columns = HomeFolderView.columns.value;
+        final colorful = HomeFolderView.colorful.value;
+        final Widget body;
+        if (columns > 1) {
+          final compact = columns == 4;
+          body = GridView.builder(
+            shrinkWrap: true,
+            clipBehavior: Clip.none,
+            // Room for the coloured shadows at the edges.
+            padding: const EdgeInsets.only(bottom: 8),
+            physics: const NeverScrollableScrollPhysics(),
+            itemCount: folders.length,
+            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: columns,
+              mainAxisSpacing: compact ? 12 : 14,
+              crossAxisSpacing: compact ? 10 : 12,
+              mainAxisExtent: compact ? 108 : 128,
+            ),
+            itemBuilder: (_, i) => _FolderTile(
+              album: folders[i],
+              lang: lang,
+              colorful: colorful,
+              compact: compact,
+            ),
+          );
+        } else if (colorful) {
+          // Each folder its own tinted card.
+          body = Column(
+            children: [
+              for (final album in folders)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: _FolderRow(album: album, lang: lang, colorful: true),
+                ),
+            ],
+          );
+        } else {
+          body = DecoratedBox(
             decoration: _cardDecoration(),
             child: Column(
               children: [
@@ -1101,15 +1252,225 @@ class HomeFolderChips extends StatelessWidget {
                   _FolderRow(
                     album: folders[i],
                     lang: lang,
+                    colorful: false,
                     first: i == 0,
                     last: i == folders.length - 1,
                   ),
                 ],
               ],
             ),
+          );
+        }
+        return Column(
+          children: [
+            HomeSectionHeader(
+              title: HomeStrings.t(lang, 'home_folders'),
+              trailing: _HomeViewToggle(
+                lang: lang,
+                columns: columns,
+                colorful: colorful,
+              ),
+              action: HomeStrings.t(lang, 'home_see_all'),
+              onAction: onSeeAll,
+            ),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: _hPad),
+              child: body,
+            ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+/// List / 3-grid / 4-grid switch, and the colourful-or-normal switch,
+/// beside "See all".
+class _HomeViewToggle extends StatelessWidget {
+  const _HomeViewToggle({
+    required this.lang,
+    required this.columns,
+    required this.colorful,
+  });
+
+  final String lang;
+  final int columns;
+  final bool colorful;
+
+  @override
+  Widget build(BuildContext context) {
+    Widget button(IconData icon, String tip, bool active, VoidCallback onTap) {
+      return Tooltip(
+        message: HomeStrings.t(lang, tip),
+        child: GestureDetector(
+          onTap: onTap,
+          behavior: HitTestBehavior.opaque,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 180),
+            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
+            decoration: BoxDecoration(
+              color: active ? const Color(0xFF5B21B6) : Colors.transparent,
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Icon(
+              icon,
+              size: 18,
+              color: active ? Colors.white : AppPalette.textS,
+            ),
           ),
         ),
-      ],
+      );
+    }
+
+    return Container(
+      padding: const EdgeInsets.all(2),
+      decoration: BoxDecoration(
+        color: AppPalette.card,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: AppPalette.border),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          button(Icons.view_list_rounded, 'home_view_list', columns == 1,
+              () => HomeFolderView.setColumns(1)),
+          button(Icons.grid_view_rounded, 'home_view_grid3', columns == 3,
+              () => HomeFolderView.setColumns(3)),
+          button(Icons.apps_rounded, 'home_view_grid4', columns == 4,
+              () => HomeFolderView.setColumns(4)),
+          Container(
+            width: 1,
+            height: 18,
+            margin: const EdgeInsets.symmetric(horizontal: 2),
+            color: AppPalette.border,
+          ),
+          button(Icons.palette_rounded, 'home_view_colorful', colorful,
+              () => HomeFolderView.setColorful(!colorful)),
+        ],
+      ),
+    );
+  }
+}
+
+String _folderName(AssetPathEntity album, String lang) =>
+    album.name.trim().isEmpty ? HomeStrings.t(lang, 'home_sd_card') : album.name;
+
+void _openFolder(BuildContext context, AssetPathEntity album) =>
+    InterstitialManager.instance.showIfEligible(
+      onDone: () => Navigator.push(
+        context,
+        MaterialPageRoute(
+          settings: const RouteSettings(name: 'VideoFolderScreen'),
+          builder: (_) =>
+              VideoFolderScreen(folderName: album.name, videos: album),
+        ),
+      ),
+    );
+
+/// "57 videos", once the count is in.
+class _FolderCount extends StatelessWidget {
+  const _FolderCount({
+    required this.album,
+    required this.lang,
+    this.center = false,
+    this.fontSize = 12,
+  });
+
+  final AssetPathEntity album;
+  final String lang;
+  final bool center;
+  final double fontSize;
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<int>(
+      future: album.assetCountAsync,
+      builder: (_, snap) => Text(
+        snap.hasData
+            ? HomeStrings.t(lang,
+                    snap.data == 1 ? 'home_videos_count_one' : 'home_videos_count')
+                .replaceAll('{n}', '${snap.data}')
+            : '',
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        textAlign: center ? TextAlign.center : TextAlign.start,
+        style: TextStyle(
+          fontFamily: 'Poppins',
+          fontSize: fontSize,
+          color: AppPalette.textS,
+        ),
+      ),
+    );
+  }
+}
+
+class _FolderTile extends StatelessWidget {
+  const _FolderTile({
+    required this.album,
+    required this.lang,
+    required this.colorful,
+    required this.compact,
+  });
+
+  final AssetPathEntity album;
+  final String lang;
+  final bool colorful;
+
+  /// Four a row: a smaller icon and text.
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    final style = FolderColors.styleOf(album);
+    final name = _folderName(album, lang);
+    return FolderShadow(
+      color: style.color,
+      enabled: colorful,
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(16),
+          onTap: () => _openFolder(context, album),
+          onLongPress: () => FolderColors.pick(context, album, name),
+          child: Ink(
+            padding: compact
+                ? const EdgeInsets.fromLTRB(4, 12, 4, 8)
+                : const EdgeInsets.fromLTRB(8, 14, 8, 10),
+            decoration: colorful
+                ? FolderStyle.card(style.color, AppPalette.card)
+                : _cardDecoration(),
+            child: Column(
+              children: [
+                FolderIconTile(
+                  style: style,
+                  size: compact ? 40 : 48,
+                  radius: compact ? 12 : 14,
+                  filled: colorful,
+                ),
+                const Spacer(),
+                Text(
+                  name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontFamily: 'Poppins',
+                    fontSize: compact ? 11.5 : 13,
+                    fontWeight: FontWeight.w600,
+                    color: AppPalette.textH,
+                  ),
+                ),
+                _FolderCount(
+                  album: album,
+                  lang: lang,
+                  center: true,
+                  fontSize: compact ? 10.5 : 12,
+                ),
+              ],
+            ),
+          ),
+      ),
+      ),
     );
   }
 }
@@ -1118,90 +1479,78 @@ class _FolderRow extends StatelessWidget {
   const _FolderRow({
     required this.album,
     required this.lang,
-    required this.first,
-    required this.last,
+    required this.colorful,
+    this.first = true,
+    this.last = true,
   });
 
   final AssetPathEntity album;
   final String lang;
+
+  /// Its own tinted card with a coloured shadow; otherwise a plain row in
+  /// the shared card.
+  final bool colorful;
   final bool first;
   final bool last;
 
   @override
   Widget build(BuildContext context) {
     // A nameless album is shown as SD Card, as everywhere else in the app.
-    final nameless = album.name.trim().isEmpty;
-    final style = FolderStyle.of(nameless ? 'sd card' : album.name);
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        // Ripple stays inside the card's rounded corners.
-        borderRadius: BorderRadius.vertical(
-          top: Radius.circular(first ? 16 : 0),
-          bottom: Radius.circular(last ? 16 : 0),
-        ),
-        onTap: () => InterstitialManager.instance.showIfEligible(
-          onDone: () => Navigator.push(
-            context,
-            MaterialPageRoute(
-              settings: const RouteSettings(name: 'VideoFolderScreen'),
-              builder: (_) =>
-                  VideoFolderScreen(folderName: album.name, videos: album),
-            ),
-          ),
-        ),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-          child: Row(
+    final style = FolderColors.styleOf(album);
+    final name = _folderName(album, lang);
+    final row = Row(
+      children: [
+        FolderIconTile(style: style, filled: colorful),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Container(
-                width: 42,
-                height: 42,
-                decoration: BoxDecoration(
-                  color: style.color.withValues(alpha: 0.13),
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Icon(style.icon, size: 22, color: style.color),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      nameless ? HomeStrings.t(lang, 'home_sd_card') : album.name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontFamily: 'Poppins',
-                        fontSize: 14,
-                        fontWeight: FontWeight.w600,
-                        color: AppPalette.textH,
-                      ),
-                    ),
-                    FutureBuilder<int>(
-                      future: album.assetCountAsync,
-                      builder: (_, snap) => Text(
-                        snap.hasData
-                            ? HomeStrings.t(lang,
-                                snap.data == 1 ? 'home_videos_count_one' : 'home_videos_count')
-                                .replaceAll('{n}', '${snap.data}')
-                            : '',
-                        style: TextStyle(
-                          fontFamily: 'Poppins',
-                          fontSize: 12,
-                          color: AppPalette.textS,
-                        ),
-                      ),
-                    ),
-                  ],
+              Text(
+                name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontFamily: 'Poppins',
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                  color: AppPalette.textH,
                 ),
               ),
-              Icon(Icons.chevron_right_rounded,
-                  color: AppPalette.textS, size: 22),
+              _FolderCount(album: album, lang: lang),
             ],
           ),
         ),
+        Icon(Icons.chevron_right_rounded,
+            color: colorful ? style.color : AppPalette.textS, size: 22),
+      ],
+    );
+    return FolderShadow(
+      color: style.color,
+      enabled: colorful,
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          // Ripple stays inside the card's rounded corners.
+          borderRadius: colorful
+              ? BorderRadius.circular(16)
+              : BorderRadius.vertical(
+                  top: Radius.circular(first ? 16 : 0),
+                  bottom: Radius.circular(last ? 16 : 0),
+                ),
+          onTap: () => _openFolder(context, album),
+          onLongPress: () => FolderColors.pick(context, album, name),
+          child: colorful
+              ? Ink(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                  decoration: FolderStyle.card(style.color, AppPalette.card),
+                  child: row,
+                )
+              : Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                  child: row,
+                ),
+      ),
       ),
     );
   }
@@ -1304,11 +1653,14 @@ class HomePremiumCard extends StatelessWidget {
 // ─────────────────────────────────────────────────────────────────────────────
 
 class _GridTile {
-  const _GridTile(this.icon, this.color, this.label, this.open);
+  const _GridTile(this.icon, this.color, this.label, this.open, {this.badge});
   final IconData icon;
   final Color color;
   final String label;
   final void Function(BuildContext context) open;
+
+  /// Small corner badge ("7.7 GB", "NEW"); the tile's size never changes.
+  final Widget? badge;
 }
 
 class _TileGrid extends StatelessWidget {
@@ -1363,7 +1715,7 @@ class _TileGrid extends StatelessWidget {
       child: InkWell(
         borderRadius: BorderRadius.circular(16),
         onTap: () => tile.open(context),
-        child: Ink(
+        child: _withBadge(tile.badge, Ink(
           decoration: _cardDecoration(),
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
@@ -1396,8 +1748,21 @@ class _TileGrid extends StatelessWidget {
               ),
             ],
           ),
-        ),
+        )),
       ),
+    );
+  }
+
+  /// [badge] over the tile's top-right corner. Passthrough keeps the grid's
+  /// tight size on the tile, so a badge never changes the square.
+  static Widget _withBadge(Widget? badge, Widget tile) {
+    if (badge == null) return tile;
+    return Stack(
+      fit: StackFit.passthrough,
+      children: [
+        tile,
+        Positioned(top: 5, right: 5, child: badge),
+      ],
     );
   }
 }
@@ -1416,7 +1781,8 @@ void _goToTab(BuildContext context, int tab) {
   _push(context, 'HomeScreen', HomeBottomNavigation(bottomIndex: tab));
 }
 
-/// All Videos, Vault, Status Saver, Network, Music, Files, Cast, Gallery.
+/// All Videos, Series, Vault, Clean Up, Themes, Status Saver, Music, Files,
+/// Cast, Gallery.
 class HomeMediaGrid extends StatelessWidget {
   const HomeMediaGrid({super.key, required this.allVideos});
 
@@ -1442,22 +1808,37 @@ class HomeMediaGrid extends StatelessWidget {
                   VideoFolderScreen(folderName: 'All Videos', videos: all)),
             ),
           _GridTile(
+            Icons.video_library_outlined,
+            const Color(0xFF9333EA),
+            FeatureStrings.t(lang, 'series_tile'),
+            (c) => _push(c, 'SeriesListScreen', const SeriesListScreen()),
+          ),
+          _GridTile(
             Icons.lock_outline_rounded,
             const Color(0xFF16A34A),
             h('home_cat_vault'),
             (c) => _push(c, 'VaultScreen', const VaultScreen()),
+          ),
+          // Smart Cleanup moved here from its Home card; same screen inside.
+          _GridTile(
+            Icons.cleaning_services_rounded,
+            const Color(0xFF0284C7),
+            CleanStrings.t(lang, 'home_tile_cleanup'),
+            openSmartCleanup,
+            badge: const CleanUpSizeBadge(),
+          ),
+          _GridTile(
+            Icons.palette_outlined,
+            const Color(0xFFC026D3),
+            CleanStrings.t(lang, 'home_tile_themes'),
+            (c) => openThemesPage(c),
+            badge: const ThemesNewBadge(),
           ),
           _GridTile(
             Icons.download_rounded,
             const Color(0xFF059669),
             h('home_cat_status_saver'),
             (c) => _push(c, 'StatusSaverScreen', const StatusSaverHomePage()),
-          ),
-          _GridTile(
-            Icons.language_rounded,
-            const Color(0xFF2563EB),
-            h('home_cat_network'),
-            (c) => _push(c, 'NetworkStreamScreen', const VideoPlayerStream()),
           ),
           _GridTile(
             Icons.music_note_outlined,
@@ -1489,8 +1870,8 @@ class HomeMediaGrid extends StatelessWidget {
   }
 }
 
-/// Tools the app has: equalizer, duplicates, storage, Wi-Fi transfer,
-/// recent files and voice search.
+/// Tools the app has: equalizer, duplicates, storage, Wi-Fi transfer and
+/// recent files.
 class HomeToolsGrid extends StatelessWidget {
   const HomeToolsGrid({super.key});
 
@@ -1522,12 +1903,6 @@ class HomeToolsGrid extends StatelessWidget {
             (c) => _push(c, 'StorageAnalyzerScreen', const StorageAnalyzerPage()),
           ),
           _GridTile(
-            Icons.wifi_tethering_rounded,
-            const Color(0xFF7C3AED),
-            h('fb_wireless'),
-            (c) => _push(c, 'WirelessTransferScreen', const WirelessTransferPage()),
-          ),
-          _GridTile(
             Icons.view_week_outlined,
             const Color(0xFF16A34A),
             ToolStrings.t(lang, 'st_tile'),
@@ -1552,12 +1927,6 @@ class HomeToolsGrid extends StatelessWidget {
                 recentOnly: true,
               ),
             ),
-          ),
-          _GridTile(
-            Icons.mic_none_rounded,
-            const Color(0xFFDB2777),
-            MiscStrings.t(lang, 'voice_search_title'),
-            (c) => _push(c, 'VoiceSearchScreen', const VoiceSearchPage()),
           ),
         ]),
       ],

@@ -17,8 +17,8 @@ import '../services/photo_signature_service.dart';
 /// Drives one browsing surface — either the whole library ([albumId] null) or
 /// a single album.
 ///
-/// A plain `ChangeNotifier`, matching the app's existing Provider pattern and
-/// `VoiceSearchController`. Scoped to its route rather than registered in
+/// A plain `ChangeNotifier`, matching the app's existing Provider pattern.
+/// Scoped to its route rather than registered in
 /// `main.dart`: the album page pushes its own instance so it pages
 /// independently of the Photos tab.
 ///

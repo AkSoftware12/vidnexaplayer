@@ -20,9 +20,40 @@ import 'eq_backend.dart';
 /// It also has one real advantage over audiofx: proper dynamic-range
 /// compression for Night Mode, and a true centre-forward downmix for dialogue.
 class MpvFilterBackend implements EqBackend {
-  MpvFilterBackend(this._player);
+  MpvFilterBackend(this._player) {
+    _logSub = _player.stream.log.listen(_onLog);
+    _trackSub = _player.stream.track.listen((t) {
+      if (t.audio.id != 'no') _lastAudioId = t.audio.id;
+    });
+  }
 
   final Player _player;
+  StreamSubscription<PlayerLog>? _logSub;
+  StreamSubscription<Track>? _trackSub;
+
+  /// Filter names the bundled ffmpeg does not have, learned from mpv's
+  /// "No such filter" errors. Kept for the session, so every later chain (and
+  /// every later player) leaves them out before mpv ever sees them.
+  ///
+  /// WHY THIS MATTERS. The media_kit libmpv build ships a trimmed ffmpeg —
+  /// `alimiter`, for one, is missing. mpv rejects a graph naming a missing
+  /// filter but keeps the rejected text in `af`, so it fails again the next
+  /// time the audio chain is built (the next video, a track change) and mpv
+  /// then turns the audio off for good: the picture plays on in silence until
+  /// the player is recreated. That was the "sound drops mid-video" bug.
+  static final Set<String> _unavailable = {};
+
+  /// The audio track to bring back after mpv dropped it over a failed chain.
+  String? _lastAudioId;
+
+  /// Steps down after a failure whose cause we could not name: 0 full chain,
+  /// 1 EQ biquads only, 2 no filters at all (always accepted).
+  int _fallback = 0;
+
+  /// Set when a missing filter was named since the last failure, so the
+  /// failure is explained and the chain can stay as rich as possible.
+  bool _learned = false;
+  bool _recovering = false;
 
   NativePlayer? get _native {
     final p = _player.platform;
@@ -114,43 +145,77 @@ class MpvFilterBackend implements EqBackend {
     final chain = _buildChain(s);
     if (!force && chain == _lastChain) return;
 
-    final ok = await _applyChain(native, chain);
-    if (ok) {
-      _lastChain = chain;
-      return;
-    }
-
-    // A filter the bundled ffmpeg does not have makes mpv reject the WHOLE
-    // graph, which would leave the user with no EQ at all. Retry with just the
-    // biquads, which every ffmpeg build has.
-    if (!_degraded) {
-      final minimal = _buildChain(s, minimal: true);
-      if (await _applyChain(native, minimal)) {
-        _degraded = true;
-        _lastChain = minimal;
-        debugPrint('[eq] mpv chain reduced to EQ-only (filter unavailable)');
-        return;
-      }
-      _degraded = true;
-      debugPrint('[eq] mpv audio filters unavailable on this build');
-    }
+    if (await _applyChain(native, chain)) _lastChain = chain;
   }
 
-  /// Writes `af` and verifies it stuck.
+  /// Writes `af`.
   ///
-  /// media_kit's `setProperty` ignores mpv's return code, so a bad filter name
-  /// is silently swallowed. Reading the property back is the only way to know.
+  /// Whether mpv accepted the graph is not known here: media_kit's
+  /// `setProperty` ignores mpv's return code, and reading `af` back returns
+  /// the text even when the graph was rejected. Rejections arrive on the log
+  /// stream instead and are handled in [_onLog].
   Future<bool> _applyChain(NativePlayer native, String chain) async {
     try {
       await native.setProperty('af', chain);
-      if (chain.isEmpty) return true;
-      final readback = await native.getProperty('af');
-      final applied = readback.trim().isNotEmpty;
-      _verified = applied;
-      return applied;
+      _verified = chain.isNotEmpty;
+      return true;
     } catch (e) {
       debugPrint('[eq] af write failed: $e');
       return false;
+    }
+  }
+
+  /// Watches mpv's errors for a rejected filter graph.
+  ///
+  /// mpv logs `No such filter: 'x'` for each missing filter, then
+  /// `Audio filter initialized failed!`. The first teaches [_unavailable]; the
+  /// second triggers [_recover].
+  void _onLog(PlayerLog log) {
+    if (_disposed || log.level != 'error') return;
+    final missing =
+        RegExp(r"No such filter: '([^']+)'").firstMatch(log.text)?.group(1);
+    if (missing != null) {
+      if (_unavailable.add(missing)) {
+        debugPrint('[eq] filter "$missing" unavailable in this build — dropped');
+      }
+      _learned = true;
+      return;
+    }
+    if (log.text.contains('Audio filter initialized failed')) {
+      unawaited(_recover());
+    }
+  }
+
+  /// Puts a chain mpv accepts back into `af`, then brings back the audio
+  /// track if mpv turned it off over the failed one.
+  Future<void> _recover() async {
+    if (_recovering || _disposed) return;
+    _recovering = true;
+    try {
+      // A failure no missing filter explains (bad arguments, say) steps the
+      // chain down instead; the last step is no filters at all.
+      if (!_learned && _fallback < 2) _fallback++;
+      _learned = false;
+      _verified = false;
+      debugPrint('[eq] filter chain rejected — rewriting (fallback=$_fallback)');
+
+      final native = _native;
+      if (native == null) return;
+      await _write(_lastSettings ?? const EqSettings(), force: true);
+
+      // When the graph was rejected while opening a file, mpv played on with
+      // `aid=no`. Selecting the track again rebuilds the audio with the chain
+      // just written.
+      final aid = await native.getProperty('aid');
+      if (aid == 'no') {
+        final restore = _lastAudioId ?? 'auto';
+        debugPrint('[eq] audio was dropped — restoring aid=$restore');
+        await native.setProperty('aid', restore);
+      }
+    } catch (e) {
+      debugPrint('[eq] filter recovery failed: $e');
+    } finally {
+      _recovering = false;
     }
   }
 
@@ -165,9 +230,15 @@ class MpvFilterBackend implements EqBackend {
 
   /// Builds the lavfi graph. Empty string = full bypass.
   ///
-  /// [minimal] drops everything except the biquad EQ and the extra filters, for
-  /// the retry after a rejected graph.
-  String _buildChain(EqSettings s, {bool minimal = false}) {
+  /// Filters in [_unavailable] are left out, and after an unexplained failure
+  /// [_fallback] trims the graph to the biquad EQ plus the extra filters, then
+  /// to nothing.
+  String _buildChain(EqSettings s) {
+    if (_fallback >= 2) {
+      _degraded = true;
+      return '';
+    }
+    final minimal = _fallback >= 1;
     final parts = <String>[];
 
     if (s.enabled) {
@@ -233,9 +304,21 @@ class MpvFilterBackend implements EqBackend {
       }
     }
 
+    final eqCount = parts.length;
     parts.addAll(_extraFilters);
-    if (parts.isEmpty) return '';
-    return 'lavfi=[${parts.join(',')}]';
+    final usable = <String>[];
+    for (var i = 0; i < parts.length; i++) {
+      if (_unavailable.contains(parts[i].split('=').first)) {
+        // Only the user's EQ effects count as "limited"; the player's own
+        // boost limiter missing is not something the EQ page should flag.
+        if (i < eqCount) _degraded = true;
+        continue;
+      }
+      usable.add(parts[i]);
+    }
+    if (minimal) _degraded = true;
+    if (usable.isEmpty) return '';
+    return 'lavfi=[${usable.join(',')}]';
   }
 
   String _reverbFilter(ReverbPreset preset) => switch (preset) {
@@ -259,13 +342,20 @@ class MpvFilterBackend implements EqBackend {
   Future<void> dispose() async {
     if (_disposed) return;
     _disposed = true;
+    await _logSub?.cancel();
+    await _trackSub?.cancel();
     final native = _native;
     if (native == null) return;
     try {
-      // Leave the player exactly as we found it, minus our filters.
+      // Leave the player exactly as we found it, minus our filters — and
+      // never with a filter this build lacks, which would silence its next
+      // file.
+      final extras = _extraFilters
+          .where((f) => !_unavailable.contains(f.split('=').first))
+          .toList();
       await native.setProperty(
         'af',
-        _extraFilters.isEmpty ? '' : 'lavfi=[${_extraFilters.join(',')}]',
+        extras.isEmpty ? '' : 'lavfi=[${extras.join(',')}]',
       );
     } catch (_) {}
   }

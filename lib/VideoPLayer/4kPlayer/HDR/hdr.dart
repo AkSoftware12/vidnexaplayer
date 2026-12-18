@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:videoplayer/features/tv/remote_tap.dart';
 import 'package:provider/provider.dart';
 
 import '../../../NotifyListeners/LanguageProvider/language_provider.dart';
@@ -201,7 +202,7 @@ class _FilterTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
+    return RemoteTap(
       onTap: onTap,
       behavior: HitTestBehavior.opaque,
       child: AnimatedContainer(

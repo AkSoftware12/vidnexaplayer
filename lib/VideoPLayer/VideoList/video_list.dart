@@ -1,3 +1,4 @@
+import 'package:videoplayer/Utils/pm_filter.dart';
 import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
@@ -15,6 +16,7 @@ import 'package:videoplayer/ads/ads_manager.dart';
 import '../4kPlayer/4k_player.dart';
 import '../4kPlayer/FlotingVideo/floting_video.dart';
 import '../Resume/watch_progress_bar.dart';
+import '../../features/audio_lang/audio_language_sheet.dart';
 import '../../features/tools/tool_launch.dart';
 import '../../features/tools/tool_strings.dart';
 import '../../features/wallpaper/wallpaper_page.dart';
@@ -369,7 +371,7 @@ class _VideoFolderScreenState extends State<VideoFolderScreen>
     if (!context.mounted) return;
 
     // 3️⃣ Fetch all video asset paths
-    final paths = await PhotoManager.getAssetPathList(type: RequestType.video);
+    final paths = await PhotoManager.getAssetPathList(type: RequestType.video, filterOption: await PmFilter.option());
 
     for (final p in paths) {
       final int total =
@@ -666,6 +668,13 @@ class PhotoTile extends StatelessWidget {
                     Icons.play_circle_fill,
                     color: Colors.white.withValues(alpha: 0.8),
                     size: 28.sp,
+                  ),
+                  // More than one audio language (seen in the player, or
+                  // "Dual Audio" in the name).
+                  Positioned(
+                    top: 4,
+                    left: 4,
+                    child: DualAudioBadge(id: photo.id, title: photo.title),
                   ),
                   Positioned(
                     bottom: 4,

@@ -9,6 +9,8 @@ import 'package:url_launcher/url_launcher.dart';
 import '../NotifyListeners/LanguageProvider/language_provider.dart';
 import '../NotifyListeners/LanguageProvider/paywall_strings.dart';
 import 'billing_service.dart';
+import 'premium_compare_table.dart';
+import 'premium_table_strings.dart';
 import '../WhatsNew/whats_new.dart';
 import 'package:videoplayer/ads/ads_manager.dart';
 
@@ -258,8 +260,13 @@ class _PaywallScreenState extends State<PaywallScreen>
         kind: _PlanKind.yearly,
         product: yearly,
         title: _t('paywall_plan_yearly'),
-        period: _t('paywall_per_year'),
+        period: _periodLabel(yearly, _t('paywall_per_year')),
         blurb: _t('paywall_plan_yearly_sub'),
+        // Only when Play's own prices make it true (see
+        // BillingService.isYearlyCheapest).
+        badge: _billing.yearlyIsCheapest
+            ? PremiumTableStrings.t(_lang, 'pt_badge_cheapest')
+            : null,
         // Both null unless Play reports a live discount offer.
         originalPrice: _billing.yearlyOriginalPrice,
         savingPercent: _billing.yearlyDiscountPercent,
@@ -275,7 +282,7 @@ class _PaywallScreenState extends State<PaywallScreen>
         kind: _PlanKind.monthly,
         product: monthly,
         title: _t('paywall_plan_monthly'),
-        period: _t('paywall_per_month_short'),
+        period: _periodLabel(monthly, _t('paywall_per_month_short')),
         blurb: _t('paywall_plan_monthly_sub'),
       ));
     }
@@ -300,10 +307,52 @@ class _PaywallScreenState extends State<PaywallScreen>
   /// showing a mangled amount.
   String? _perMonth(ProductDetails p) {
     if (p.rawPrice <= 0) return null;
-    final String? money = _formatLike(p, (p.rawPrice / 12).toStringAsFixed(2));
+    // Months in the period Play reports for the plan; 12 if it sent none.
+    final int months =
+        BillingService.monthsIn(BillingService.billingPeriodOf(p)) ?? 12;
+    if (months <= 1) return null;
+    final String? money =
+        _formatLike(p, (p.rawPrice / months).toStringAsFixed(2));
     if (money == null) return null;
     return _t('paywall_per_month').replaceAll('{price}', money);
   }
+
+  /// "/year", "/mo", "/3 months"… from the billing period Play reports for
+  /// [p]; [fallback] (the plan's own label) only when Play sent none.
+  String _periodLabel(ProductDetails p, String fallback) {
+    final period =
+        BillingService.parsePeriod(BillingService.billingPeriodOf(p));
+    if (period == null) return fallback;
+    if (period.count == 1) {
+      if (period.unit == 'Y') return _t('paywall_per_year');
+      if (period.unit == 'M') return _t('paywall_per_month_short');
+      if (period.unit == 'W') return PremiumTableStrings.t(_lang, 'pt_per_week');
+    }
+    return PremiumTableStrings.t(_lang, 'pt_per_n')
+        .replaceAll('{n}', '${period.count}')
+        .replaceAll('{unit}', PremiumTableStrings.t(_lang, 'pt_unit_${period.unit}'));
+  }
+
+  /// "every 3 months" for the general terms text.
+  String _everyLabel(({int count, String unit}) period) {
+    if (period.count == 1 && period.unit == 'W') {
+      return PremiumTableStrings.t(_lang, 'pt_every_week');
+    }
+    return PremiumTableStrings.t(_lang, 'pt_every_n')
+        .replaceAll('{n}', '${period.count}')
+        .replaceAll('{unit}', PremiumTableStrings.t(_lang, 'pt_unit_${period.unit}'));
+  }
+
+  /// The comparison table in this screen's own palette ([_P]), so it changes
+  /// with the rest of the paywall.
+  PremiumTableColors get _tableColors => PremiumTableColors(
+        panel: _P.glass,
+        border: _P.glassBorder,
+        heading: _P.textHi,
+        text: _P.textMid,
+        muted: _P.textLo,
+        accent: _P.gold,
+      );
 
   /// Formats [amount] with the same currency symbol and placement as [p].
   ///
@@ -426,6 +475,13 @@ class _PaywallScreenState extends State<PaywallScreen>
                             // Benefits above the plans: sell the value first,
                             // then ask for the money.
                             _BenefitsSection(lang: _lang),
+                            const SizedBox(height: 16),
+                            // Free vs Premium, before the plans (as on the
+                            // design); the benefits list above stays.
+                            PremiumCompareTable(
+                              lang: _lang,
+                              colors: _tableColors,
+                            ),
                             const SizedBox(height: 16),
                             _planSection(wide),
                           ],
@@ -636,6 +692,31 @@ class _PaywallScreenState extends State<PaywallScreen>
 
   String _termsFor(_PlanVm plan) {
     final String price = plan.product.price;
+
+    // A subscription whose Play period is not the plain year / month its
+    // card is named after gets the general wording with that period spelled
+    // out — the period on this text always comes from Play.
+    final period = plan.isSubscription
+        ? BillingService.parsePeriod(BillingService.billingPeriodOf(plan.product))
+        : null;
+    final bool plainYear = period != null && period.count == 1 && period.unit == 'Y';
+    final bool plainMonth = period != null && period.count == 1 && period.unit == 'M';
+    if (period != null &&
+        !(plan.kind == _PlanKind.yearly && plainYear) &&
+        !(plan.kind == _PlanKind.monthly && plainMonth)) {
+      final String every = _everyLabel(period);
+      final String? full = plan.originalPrice;
+      if (full != null) {
+        return PremiumTableStrings.t(_lang, 'pt_terms_sub_offer')
+            .replaceAll('{price}', price)
+            .replaceAll('{full}', full)
+            .replaceAll('{every}', every);
+      }
+      return PremiumTableStrings.t(_lang, 'pt_terms_sub')
+          .replaceAll('{price}', price)
+          .replaceAll('{every}', every);
+    }
+
     switch (plan.kind) {
       case _PlanKind.lifetime:
         return _t('paywall_terms_lifetime').replaceAll('{price}', price);

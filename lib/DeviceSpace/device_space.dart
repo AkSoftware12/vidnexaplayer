@@ -9,7 +9,6 @@ import '../DirectoryFolder/media_store/folder_list_page.dart';
 import '../DirectoryFolder/media_store/media_list_page.dart';
 import '../DirectoryFolder/media_store/media_store.dart';
 import '../DirectoryFolder/media_store/storage_analyzer_page.dart';
-import '../DirectoryFolder/file_browser/wireless_transfer_page.dart';
 import '../LocalMusic/AUDIOCONTROLLER/global_audio_controller.dart';
 import '../LocalMusic/FullScreenPlayer/full_player_screen.dart';
 import '../VideoPLayer/4kPlayer/4k_player.dart';
@@ -38,7 +37,6 @@ const _kDownloads = [Color(0xFF818CF8), Color(0xFF8B5CF6)];
 const _kToolRecent = [Color(0xFF38BDF8), Color(0xFF6366F1)];
 const _kToolAnalyzer = [Color(0xFFF59E0B), Color(0xFFEF4444)];
 const _kToolDuplicates = [Color(0xFFE879F9), Color(0xFF9333EA)];
-const _kToolWireless = [Color(0xFF34D399), Color(0xFF0EA5E9)];
 
 /// The four Quick Access cards served by the system document picker.
 enum _PickCard {
@@ -256,8 +254,9 @@ class _DeviceSpaceScreenState extends State<DeviceSpaceScreen> {
     }
 
     if (kind == FileKind.audio) {
-      await GlobalAudioController().playExternalUri(doc.uri, title: doc.name);
-      if (!mounted) return;
+      final ok = await GlobalAudioController()
+          .playExternalUri(doc.uri, title: doc.name);
+      if (!ok || !mounted) return;
       Navigator.push(
         context,
         MaterialPageRoute(
@@ -487,19 +486,6 @@ class _DeviceSpaceScreenState extends State<DeviceSpaceScreen> {
                           settings:
                               const RouteSettings(name: 'DuplicatesScreen'),
                           builder: (_) => const DuplicatesPage(),
-                        ),
-                      ),
-                    ),
-                    _ToolTile(
-                      icon: Icons.wifi_tethering_rounded,
-                      title: HomeStrings.t(lang, 'fb_wireless'),
-                      subtitle: HomeStrings.t(lang, 'device_tools_wireless'),
-                      colors: _kToolWireless,
-                      onTap: () => _go(
-                        MaterialPageRoute(
-                          settings: const RouteSettings(
-                              name: 'WirelessTransferScreen'),
-                          builder: (_) => const WirelessTransferPage(),
                         ),
                       ),
                     ),

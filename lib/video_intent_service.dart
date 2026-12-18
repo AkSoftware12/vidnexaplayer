@@ -8,6 +8,7 @@ import 'VideoPLayer/4kPlayer/4k_player.dart';
 import 'ads/fullscreen_ads.dart';
 import 'app_globals.dart';
 import 'features/kids/kids_mode.dart';
+import 'features/home_widgets/home_widget_bridge.dart';
 
 /// Media handed to the app by another app via "Open with", plus the
 /// mimeType/display-name the native side resolved for it.
@@ -77,6 +78,10 @@ class VideoIntentService {
   /// navigation goes through this gate first.
   static String? _lastOpenedUri;
 
+  /// Whether this run opened media from another app ("Open with"). The
+  /// launch Premium popup stays away from such a launch.
+  static bool get openedExternalMedia => _lastOpenedUri != null;
+
   /// Returns `true` the first time this uri is claimed, `false` on any
   /// repeat — call this immediately before actually navigating to the
   /// player, from every code path that can deliver a launch uri.
@@ -101,6 +106,9 @@ class VideoIntentService {
   /// Call once, right after Home is pushed (see `SplashScreen.checkLoginStatus`).
   static void markBootComplete() {
     _bootComplete = true;
+    // Home-screen widgets: start feeding them, and open what a widget tap
+    // asked for now that Home is on the stack.
+    HomeWidgetBridge.instance.onBootComplete();
   }
 
   /// Asks the native side for the launch uri (`content://…` or `file://…`) and

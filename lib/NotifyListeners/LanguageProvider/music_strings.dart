@@ -27,6 +27,7 @@ class MusicStrings {
           'Allow access to music and audio so your offline songs can be shown.',
       'music_open_settings': 'Open Settings',
       'music_allow_permission': 'Allow Permission',
+      'music_file_unplayable': "This file can't be played",
 
       // Shared / common
       'music_unknown': 'Unknown',
@@ -166,6 +167,7 @@ class MusicStrings {
     'tr': trMusic,
     'vi': viMusic,
     'hi': {
+      'music_file_unplayable': 'यह फ़ाइल चलाई नहीं जा सकती',
       // Offline music tabs
       'music_tab_songs': 'गाने',
       'music_tab_artists': 'कलाकार',

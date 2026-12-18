@@ -67,7 +67,6 @@ class _HybridAdSlotState extends State<HybridAdSlot>
   _SlotContent _content = _SlotContent();
   bool _done = false;
   Timer? _timeout;
-  final List<ValueNotifier<int>> _listening = [];
 
   List<AdKind> get _seq => widget.sequence ?? Ads.config.nativeSequence;
   bool get _usesCache => widget.controller != null && widget.slotKey != null;
@@ -86,12 +85,54 @@ class _HybridAdSlotState extends State<HybridAdSlot>
   /// seconds.
   static const _afterPremiumWait = Duration(seconds: 60);
 
+  /// The pool this slot is currently asking for an ad (one format at a time).
+  AdPool<Ad>? _wanted;
+
+  /// Index into [_seq] of the format being asked for.
+  int _kindIndex = -1;
+
+  /// Loading waits until the slot is actually visible: a slot in an
+  /// Offstage / IndexedStack page or under a TickerMode(false) subtree
+  /// doesn't request an ad until it is shown.
+  bool _startPending = false;
+  Duration? _pendingWait;
+
   void _stopListening() {
     _timeout?.cancel();
-    for (final n in _listening) {
-      n.removeListener(_onPoolChanged);
-    }
-    _listening.clear();
+    _releaseWant();
+  }
+
+  void _releaseWant() {
+    final p = _wanted;
+    if (p == null) return;
+    p.available.removeListener(_onPoolChanged);
+    p.failures.removeListener(_onKindFailed);
+    p.unwant();
+    _wanted = null;
+  }
+
+  bool get _visible => TickerMode.valuesOf(context).enabled;
+
+  void _startWhenVisible({Duration? wait}) {
+    _startPending = true;
+    _pendingWait = wait;
+    if (mounted) _maybeStartPending();
+  }
+
+  void _maybeStartPending() {
+    if (!_startPending || !_visible) return;
+    _startPending = false;
+    // Out of didChangeDependencies: _startLoading may setState.
+    scheduleMicrotask(() {
+      if (!mounted || _done || _wanted != null) return;
+      _startLoading(wait: _pendingWait);
+    });
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _maybeStartPending();
   }
 
   /// Premium on: drop the ad this slot holds and render nothing.
@@ -111,7 +152,7 @@ class _HybridAdSlotState extends State<HybridAdSlot>
     if (_content.isReal) return;
     _stopListening();
     _done = false;
-    _startLoading(wait: _afterPremiumWait);
+    _startWhenVisible(wait: _afterPremiumWait);
     setState(() {});
   }
 
@@ -136,41 +177,63 @@ class _HybridAdSlotState extends State<HybridAdSlot>
         cache[widget.slotKey!] = _content;
       }
     }
-    _startLoading();
+    // Started from didChangeDependencies, which runs right after initState
+    // and again whenever TickerMode (visibility) changes.
+    _startPending = true;
   }
 
-  /// Takes a ready ad, or shows the house placeholder and listens to the pools
-  /// until one arrives or [wait] runs out.
+  /// Takes a leftover ready ad, or asks the first format in the sequence to
+  /// load one for this slot (house ad / placeholder meanwhile) until it
+  /// arrives or [wait] runs out.
   void _startLoading({Duration? wait}) {
     if (_tryTake()) {
-      _done = true;
+      _finish();
       return;
     }
 
-    // Abhi koi ad ready nahi: house ad placeholder + pools ko suno
     if (_seq.contains(AdKind.house)) _content.house ??= Ads.nextHouseAd();
-    for (final kind in _seq) {
-      final n = _notifierFor(kind);
-      if (n != null) {
-        n.addListener(_onPoolChanged);
-        _listening.add(n);
-      }
-    }
+    _kindIndex = -1;
+    _askNextKind();
+    if (_done) return;
     _timeout = Timer(wait ?? Duration(milliseconds: Ads.config.nativeWaitMs), () {
       _tryTake();
       _finish();
     });
   }
 
-  ValueNotifier<int>? _notifierFor(AdKind kind) {
+  AdPool<Ad>? _poolFor(AdKind kind) {
     switch (kind) {
       case AdKind.native:
-        return NativeAdPool.of(widget.templateType).available;
+        return NativeAdPool.of(widget.templateType);
       case AdKind.banner:
-        return BannerAdPool.instance.available;
+        return BannerAdPool.instance;
       case AdKind.house:
         return null;
     }
+  }
+
+  /// Asks only ONE format at a time. Asking native and banner together loaded
+  /// both, and the loser sat unshown — a matched request with no impression.
+  void _askNextKind() {
+    _releaseWant();
+    while (++_kindIndex < _seq.length) {
+      final pool = _poolFor(_seq[_kindIndex]);
+      if (pool == null || !pool.enabled || pool.isBlocked) continue;
+      _wanted = pool;
+      pool.available.addListener(_onPoolChanged);
+      pool.failures.addListener(_onKindFailed);
+      pool.want();
+      return;
+    }
+    _finish(); // nothing left to ask: house ad (if any) or collapse
+  }
+
+  /// The asked format failed to load: fall back to the next one.
+  void _onKindFailed() {
+    scheduleMicrotask(() {
+      if (!mounted || _done) return;
+      _askNextKind();
+    });
   }
 
   /// Sequence ke order mein pehla ready ad lo.
@@ -215,21 +278,15 @@ class _HybridAdSlotState extends State<HybridAdSlot>
   void _finish() {
     if (_done) return;
     _done = true;
-    _timeout?.cancel();
-    for (final n in _listening) {
-      n.removeListener(_onPoolChanged);
-    }
-    _listening.clear();
+    _startPending = false;
+    _stopListening();
     if (mounted) setState(() {});
   }
 
   @override
   void dispose() {
     Ads.premiumChanged.removeListener(_onPremiumChanged);
-    _timeout?.cancel();
-    for (final n in _listening) {
-      n.removeListener(_onPoolChanged);
-    }
+    _stopListening();
     if (!_usesCache) _content.dispose();
     super.dispose();
   }

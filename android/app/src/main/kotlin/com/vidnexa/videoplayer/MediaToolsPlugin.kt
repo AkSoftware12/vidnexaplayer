@@ -74,6 +74,8 @@ class MediaToolsPlugin(
                     mediaInfo(call.argument<String>("path")!!)
                 }
                 "export" -> export(call.arguments as Map<*, *>, result)
+                "slideshow" -> slideshow(call.arguments as Map<*, *>, result)
+                "shareVideo" -> result.success(shareVideo(call.argument<String>("uri") ?: ""))
                 "cancel" -> {
                     cancel()
                     result.success(null)
@@ -235,7 +237,7 @@ class MediaToolsPlugin(
      * as "progress" calls; the reply comes when the file is written.
      */
     private fun export(args: Map<*, *>, result: MethodChannel.Result) {
-        if (transformer != null) {
+        if (transformer != null || preparing) {
             result.error("busy", "An export is already running", null)
             return
         }
@@ -376,8 +378,156 @@ class MediaToolsPlugin(
     }
 
     private fun cancel() {
+        prepareCancelled = true
         transformer?.cancel()
         finish()
+        // Transformer.cancel() calls no listener: answer the waiting
+        // slideshow call here so Dart is not left waiting.
+        slideshowJob?.workDir?.deleteRecursively()
+        slideshowJob = null
+        val pending = slideshowResult
+        slideshowResult = null
+        try {
+            pending?.error("cancelled", "Cancelled", null)
+        } catch (_: Throwable) {
+        }
+    }
+
+    // ------------------------------------------------------------- slideshow
+
+    /** StatusVideoMaker is drawing the frames (before Transformer starts). */
+    private var preparing = false
+
+    @Volatile
+    private var prepareCancelled = false
+    private var slideshowJob: StatusVideoMaker.Job? = null
+    private var slideshowResult: MethodChannel.Result? = null
+
+    /**
+     * Photo → Status video. Arguments: photos (paths), perPhotoMs, effect
+     * (zoom / fade / slide), text, audio (path or content uri), audioStartMs,
+     * out, videoBitrate. Same "progress" calls, cancel and one-job-at-a-time
+     * rule as [export].
+     */
+    private fun slideshow(args: Map<*, *>, result: MethodChannel.Result) {
+        if (transformer != null || preparing) {
+            result.error("busy", "An export is already running", null)
+            return
+        }
+        val out = args["out"] as? String
+        if (out == null) {
+            result.error("export_failed", "No output path", null)
+            return
+        }
+        val bitrate = (args["videoBitrate"] as Number?)?.toInt()
+        preparing = true
+        prepareCancelled = false
+        Thread({
+            val job = try {
+                StatusVideoMaker.prepare(context, args) { prepareCancelled }
+            } catch (t: Throwable) {
+                Log.e(TAG, "slideshow prepare failed", t)
+                null
+            }
+            main.post {
+                preparing = false
+                if (job == null || prepareCancelled) {
+                    job?.workDir?.deleteRecursively()
+                    try {
+                        result.error(if (prepareCancelled) "cancelled" else "export_failed", "Not made", null)
+                    } catch (_: Throwable) {
+                    }
+                    return@post
+                }
+                startSlideshow(job, out, bitrate, result)
+            }
+        }, "vidnexa-status-video").start()
+    }
+
+    private fun startSlideshow(job: StatusVideoMaker.Job, out: String, bitrate: Int?, result: MethodChannel.Result) {
+        try {
+            File(out).parentFile?.mkdirs()
+            File(out).delete()
+            val t = Transformer.Builder(context)
+                .setVideoMimeType(MimeTypes.VIDEO_H264)
+                .setAudioMimeType(MimeTypes.AUDIO_AAC)
+                .apply {
+                    if (bitrate != null && bitrate > 0) {
+                        setEncoderFactory(
+                            DefaultEncoderFactory.Builder(context)
+                                .setRequestedVideoEncoderSettings(
+                                    VideoEncoderSettings.Builder().setBitrate(bitrate).build()
+                                )
+                                .build()
+                        )
+                    }
+                }
+                .addListener(object : Transformer.Listener {
+                    override fun onCompleted(composition: Composition, exportResult: ExportResult) {
+                        finish()
+                        job.workDir.deleteRecursively()
+                        slideshowJob = null
+                        val pending = slideshowResult ?: return
+                        slideshowResult = null
+                        pending.success(out)
+                    }
+
+                    override fun onError(
+                        composition: Composition,
+                        exportResult: ExportResult,
+                        exportException: ExportException,
+                    ) {
+                        Log.e(TAG, "slideshow failed", exportException)
+                        finish()
+                        job.workDir.deleteRecursively()
+                        slideshowJob = null
+                        File(out).delete()
+                        val pending = slideshowResult ?: return
+                        slideshowResult = null
+                        pending.error("export_failed", exportException.message, null)
+                    }
+                })
+                .build()
+            transformer = t
+            slideshowJob = job
+            slideshowResult = result
+            t.start(StatusVideoMaker.composition(job), out)
+            pollProgress(t)
+        } catch (t: Throwable) {
+            Log.e(TAG, "slideshow setup failed", t)
+            finish()
+            job.workDir.deleteRecursively()
+            slideshowJob = null
+            slideshowResult = null
+            result.error("export_failed", t.message, null)
+        }
+    }
+
+    /**
+     * Sends a saved video ([uri], a MediaStore content uri) straight to
+     * WhatsApp, else WhatsApp Business. False when neither is installed or
+     * the uri is a plain file (Android 9 and older), so Dart can fall back
+     * to the share sheet.
+     */
+    private fun shareVideo(uri: String): Boolean {
+        val u = Uri.parse(uri)
+        if (u.scheme != "content") return false
+        for (pkg in listOf("com.whatsapp", "com.whatsapp.w4b")) {
+            val i = android.content.Intent(android.content.Intent.ACTION_SEND)
+                .setType("video/mp4")
+                .putExtra(android.content.Intent.EXTRA_STREAM, u)
+                .setPackage(pkg)
+                .addFlags(
+                    android.content.Intent.FLAG_ACTIVITY_NEW_TASK or
+                        android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            try {
+                context.startActivity(i)
+                return true
+            } catch (_: Throwable) {
+            }
+        }
+        return false
     }
 
     // ------------------------------------------------------------ save audio

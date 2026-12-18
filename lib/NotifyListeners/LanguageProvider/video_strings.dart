@@ -7,7 +7,7 @@ import 'translations/id.dart';
 import 'translations/pt.dart';
 import 'translations/es.dart';
 /// Tiny in-code translation table for the video/streaming surfaces of the
-/// app (network stream screen, the 4K player and its popups, the local
+/// app (the 4K player and its popups, the local
 /// video list, and the custom video app bar).
 ///
 /// Only `en` and `hi` are actually translated; any other locale code falls
@@ -29,14 +29,6 @@ class VideoStrings {
       'common_share': 'Share',
       'common_loading': 'Loading...',
 
-      // Network stream screen.
-      'stream_please_enter_url': 'Please enter a video URL',
-      'stream_enter_full_url':
-          'Enter a full URL, e.g. https://example.com/video.mp4',
-      'stream_appbar_title': 'Stream Video',
-      'stream_card_title': 'Stream Your Video',
-      'stream_url_label': 'Enter Video URL',
-      'stream_play_now': 'Play Now',
 
       // HDR / filter popup.
       'hdr_dialog_title': 'HDR',
@@ -299,13 +291,6 @@ class VideoStrings {
       'common_share': 'साझा करें',
       'common_loading': 'लोड हो रहा है...',
 
-      'stream_please_enter_url': 'कृपया वीडियो का URL दर्ज करें',
-      'stream_enter_full_url':
-          'पूरा URL दर्ज करें, जैसे https://example.com/video.mp4',
-      'stream_appbar_title': 'वीडियो स्ट्रीम करें',
-      'stream_card_title': 'अपना वीडियो स्ट्रीम करें',
-      'stream_url_label': 'वीडियो का URL दर्ज करें',
-      'stream_play_now': 'अभी चलाएं',
 
       'hdr_dialog_title': 'HDR',
       'hdr_filter_normal': 'सामान्य',

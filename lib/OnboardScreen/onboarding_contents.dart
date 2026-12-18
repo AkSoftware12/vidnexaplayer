@@ -99,19 +99,9 @@ List<OnboardingContents> contents = [
         icon: Icons.movie,
       ),
       CounsellingToolFeature(
-        title: "Voice Search",
-        description: "Find your videos, songs and photos by speaking.",
-        icon: Icons.mic,
-      ),
-      CounsellingToolFeature(
         title: "Gallery",
         description: "View and organise your photos, and find duplicates.",
         icon: Icons.photo_library,
-      ),
-      CounsellingToolFeature(
-        title: "Play from a Link",
-        description: "Stream a video by pasting its web address.",
-        icon: Icons.link,
       ),
     ],
   ),

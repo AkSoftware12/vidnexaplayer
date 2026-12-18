@@ -17,6 +17,7 @@ import 'package:videoplayer/ads/ads_manager.dart';
 import '../file_browser/file_kind.dart';
 import '../file_browser/file_ops.dart';
 import '../file_browser/pdf_viewer_page.dart';
+import 'media_permission.dart';
 import 'media_store.dart';
 import 'media_thumb.dart';
 
@@ -126,22 +127,8 @@ class _MediaListPageState extends State<MediaListPage> {
     });
   }
 
-  /// MediaStore returns nothing for other apps' media without these, so it is
-  /// asked for up front rather than showing a convincing empty state.
-  Future<bool> _ensurePermission() async {
-    final wanted = <Permission>[
-      Permission.photos,
-      Permission.videos,
-      Permission.audio,
-    ];
-
-    for (final p in wanted) {
-      if (await p.isGranted) return true;
-    }
-
-    final results = await wanted.request();
-    return results.values.any((s) => s.isGranted || s.isLimited);
-  }
+  /// Shared with the other File Manager screens; see [ensureMediaPermission].
+  Future<bool> _ensurePermission() => ensureMediaPermission();
 
   List<MediaFile> get _visible {
     var rows = _all;

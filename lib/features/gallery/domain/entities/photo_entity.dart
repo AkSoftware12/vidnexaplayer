@@ -1,7 +1,7 @@
 /// A single photo in the device gallery.
 ///
-/// Plain fields only — no `photo_manager` types leak into the domain layer,
-/// matching `VideoEntity` in `features/voice_search`. [id] is the
+/// Plain fields only — no `photo_manager` types leak into the domain layer.
+/// [id] is the
 /// `AssetEntity.id`, which `GalleryAssetDatasource` resolves back into a real
 /// asset when it needs thumbnail bytes or the underlying file, so a photo can
 /// travel through the controller and the widget tree without anything holding

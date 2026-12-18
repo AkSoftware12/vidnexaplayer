@@ -2,6 +2,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:provider/provider.dart';
 
+import '../NotifyListeners/LanguageProvider/language_provider.dart';
+import '../features/themes/theme_strings.dart';
 import 'accent_preset.dart';
 import 'dark_mode.dart';
 
@@ -19,7 +21,8 @@ class ThemeSettingsSection extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = context.watch<ThemeProvider>();
-    final accent = theme.isDark ? theme.accent.onDarkSeed : theme.accent.seed;
+    final accent = theme.accentColor;
+    final lang = context.watch<LocaleProvider>().locale.languageCode;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -47,9 +50,29 @@ class ThemeSettingsSection extends StatelessWidget {
           ),
           SizedBox(height: 12.sp),
         ],
-        _ModeSelector(current: theme.themeMode, accent: accent),
+        // While one of the new themes is on, none of the three is selected.
+        _ModeSelector(current: theme.chosenMode, accent: accent),
         SizedBox(height: 12.sp),
-        _AccentRow(selected: theme.accent, accent: accent),
+        // Such a theme has its own accent: the swatches dim, and tapping one
+        // goes back to classic light/dark with that accent.
+        Opacity(
+          opacity: theme.usesThemeColours ? 0.4 : 1,
+          child: _AccentRow(
+            selected: theme.usesThemeColours ? null : theme.accent,
+            accent: accent,
+          ),
+        ),
+        if (theme.usesThemeColours) ...[
+          SizedBox(height: 6.sp),
+          Text(
+            ThemeStrings.t(lang, 'tm_own_colour'),
+            style: TextStyle(
+              fontFamily: 'Poppins',
+              fontSize: 11.sp,
+              color: Theme.of(context).textTheme.bodyMedium?.color,
+            ),
+          ),
+        ],
       ],
     );
   }
@@ -63,7 +86,7 @@ class ThemeSettingsSection extends StatelessWidget {
 class _ModeSelector extends StatelessWidget {
   const _ModeSelector({required this.current, required this.accent});
 
-  final ThemeMode current;
+  final ThemeMode? current;
   final Color accent;
 
   static const _options = [
@@ -137,7 +160,7 @@ class _ModeSelector extends StatelessWidget {
 class _AccentRow extends StatelessWidget {
   const _AccentRow({required this.selected, required this.accent});
 
-  final AccentPreset selected;
+  final AccentPreset? selected;
   final Color accent;
 
   @override

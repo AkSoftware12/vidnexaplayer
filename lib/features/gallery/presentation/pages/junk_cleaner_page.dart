@@ -13,6 +13,7 @@ import '../widgets/byte_format.dart';
 import '../widgets/delete_action_bar.dart';
 import '../widgets/review_photo_tile.dart';
 import '../widgets/signature_status_card.dart';
+import '../../../cleanup/smart_cleanup_page.dart';
 
 /// Reviewable categories of photos worth reconsidering.
 ///
@@ -77,6 +78,8 @@ class _JunkCleanerPageState extends State<JunkCleanerPage> {
             body: controller.loading
                 ? Column(
                     children: [
+                      // Videos need no photo index: open while it builds.
+                      const SmartCleanupEntryCard(),
                       Padding(
                         padding: EdgeInsets.all(12.sp),
                         child: const SignatureStatusCard(),
@@ -91,10 +94,16 @@ class _JunkCleanerPageState extends State<JunkCleanerPage> {
                     ],
                   )
                 : controller.buckets.isEmpty
-                    ? _NothingFound(lang: lang)
+                    ? Column(
+                        children: [
+                          const SmartCleanupEntryCard(),
+                          Expanded(child: _NothingFound(lang: lang)),
+                        ],
+                      )
                     : ListView(
                         padding: EdgeInsets.only(bottom: 16.sp),
                         children: [
+                          const SmartCleanupEntryCard(),
                           _TotalBar(controller: controller, lang: lang),
                           for (final bucket in controller.buckets)
                             _BucketSection(

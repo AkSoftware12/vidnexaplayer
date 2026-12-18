@@ -142,6 +142,16 @@ class PlaybackPositionStore {
     return (position.inMilliseconds / totalMs).clamp(0.0, 1.0);
   }
 
+  /// Ids with a stored position, most recently saved first. Read by the
+  /// home-screen Continue widget to find the last unfinished video.
+  static Future<List<String>> idsNewestFirst() async {
+    final data = await _read();
+    int touched(Object? v) => v is Map && v['t'] is int ? v['t'] as int : 0;
+    final entries = data.entries.toList()
+      ..sort((a, b) => touched(b.value).compareTo(touched(a.value)));
+    return [for (final e in entries) e.key];
+  }
+
   static Future<void> clear(String id) async {
     if (id.trim().isEmpty) return;
     final data = await _read();

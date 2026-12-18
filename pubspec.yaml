@@ -2,7 +2,7 @@ name: videoplayer
 description: "A new Flutter project."
 publish_to: 'none'
 
-version: 1.0.36+36
+version: 1.0.44+44
 
 environment:
   sdk: ^3.13.0
@@ -127,11 +127,12 @@ dependencies:
   #    which plain ProductDetails does not expose). Depending on
   #    `in_app_purchase` alone would make that an undeclared transitive import.
   in_app_purchase: ^3.3.0
-  #    Constraint is ^0.5.0, not ^0.5.3: 0.5.0 is the release that moved Play
-  #    Billing from 7.1.1 to 8.0.0 (the version Google requires from 31 Aug
-  #    2026), and every later 0.5.x needs Dart >=3.12 while this project is on
-  #    3.11. Raise this once the Flutter SDK here is bumped.
-  in_app_purchase_android: ^0.5.0
+  #    0.5.4 exactly-ish: it fixes the fatal `IllegalStateException: Reply
+  #    already submitted` (Play Billing 8 calling the product-details listener
+  #    twice; Crashlytics, 1.0.41) and still uses Play Billing 8.0.0.
+  #    0.5.5 moves to Billing 9 and changes how errors are reported
+  #    (billingUnavailable instead of error), so it stays out until tested.
+  in_app_purchase_android: ">=0.5.4 <0.5.5"
 
 
   # whatsapp
@@ -148,10 +149,8 @@ dependencies:
   #    Local HTTP server for wireless transfer (phone -> PC over Wi-Fi).
   #    The device's own IP comes from dart:io's NetworkInterface, so no
   #    network-info plugin is needed alongside it.
-  shelf: ^1.4.1
 
   # ✅ Voice command video search (offline-first local index)
-  speech_to_text: ^7.0.0
   sqflite: ^2.4.1
   firebase_crashlytics: ^5.4.0
   firebase_analytics: ^12.6.0
@@ -170,6 +169,9 @@ dependencies:
 
   material_ui: ^1.4.0
   cupertino_ui: ^1.1.1
+  gma_mediation_unity: ^1.12.0
+  gma_mediation_meta: ^1.7.2
+  gma_mediation_inmobi: ^2.4.1
 dev_dependencies:
   flutter_test:
     sdk: flutter

@@ -1,3 +1,4 @@
+import 'package:videoplayer/Utils/pm_filter.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:photo_manager/photo_manager.dart';
 import 'package:provider/provider.dart';
@@ -55,7 +56,7 @@ class _KidsSetupPageState extends State<KidsSetupPage> {
     try {
       final ps = await PhotoManager.requestPermissionExtend();
       if (!ps.hasAccess) return setState(() => _albums = const []);
-      final list = await PhotoManager.getAssetPathList(type: RequestType.video);
+      final list = await PhotoManager.getAssetPathList(type: RequestType.video, filterOption: await PmFilter.option());
       final out = <(AssetPathEntity, int)>[];
       for (final a in list) {
         if (a.isAll) continue;
@@ -139,9 +140,15 @@ class _KidsSetupPageState extends State<KidsSetupPage> {
           ),
         );
 
+    // Kids Mode has its own fixed light look (white cards on a light blue
+    // page), so it must not inherit the app theme's text colours — with a dark
+    // app theme the text turned white on the white cards. Same base as the
+    // Kids home screen.
     return Theme(
-      data: Theme.of(context).copyWith(
-        colorScheme: Theme.of(context).colorScheme.copyWith(primary: kKidsBlue),
+      data: ThemeData(
+        colorScheme: ColorScheme.fromSeed(seedColor: kKidsBlue).copyWith(primary: kKidsBlue),
+        scaffoldBackgroundColor: kKidsBg,
+        fontFamily: 'Poppins',
         switchTheme: SwitchThemeData(
           thumbColor: WidgetStateProperty.all(Colors.white),
           trackColor: WidgetStateProperty.resolveWith((st) => st.contains(WidgetState.selected) ? kKidsBlue : null),

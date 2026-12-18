@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:videoplayer/features/tv/remote_tap.dart';
 
 /// Look of the 4K player's controls and tool sheets: near-black surfaces,
 /// soft cards and one purple accent.
@@ -217,7 +218,7 @@ class VxSegmented<T> extends StatelessWidget {
         children: [
           for (final v in values)
             Expanded(
-              child: GestureDetector(
+              child: RemoteTap(
                 onTap: (enabled?.call(v) ?? true) ? () => onChanged(v) : null,
                 child: AnimatedContainer(
                   duration: const Duration(milliseconds: 160),

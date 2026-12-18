@@ -879,6 +879,8 @@ class _ActionRow extends StatelessWidget {
       BuildContext context, AudioEffectsService service) async {
     final controller = TextEditingController();
     final messenger = ScaffoldMessenger.of(context);
+    // Read before the awaits: the page may be gone when they return.
+    final savedLabel = eqTOnce(context, 'eq_profiles_saved');
 
     final name = await showDialog<String>(
       context: context,
@@ -907,9 +909,7 @@ class _ActionRow extends StatelessWidget {
 
     final profile = await service.saveProfile(name);
     messenger.showSnackBar(
-      SnackBar(
-          content: Text(
-              '${eqTOnce(context, 'eq_profiles_saved')} "${profile.name}"')),
+      SnackBar(content: Text('$savedLabel "${profile.name}"')),
     );
   }
 }

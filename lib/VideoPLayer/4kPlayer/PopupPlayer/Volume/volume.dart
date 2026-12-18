@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:videoplayer/features/tv/remote_tap.dart';
 import 'package:provider/provider.dart';
 
 import '../../../../NotifyListeners/LanguageProvider/language_provider.dart';
@@ -153,7 +154,7 @@ class VolumeDialog {
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
                           // Minus
-                          GestureDetector(
+                          RemoteTap(
                             onTap: () {
                               combined = safe(combined - 0.05);
                               apply(combined);
@@ -184,7 +185,7 @@ class VolumeDialog {
                           const SizedBox(width: 20),
 
                           // Plus
-                          GestureDetector(
+                          RemoteTap(
                             onTap: () {
                               combined = safe(combined + 0.05);
                               apply(combined);
@@ -246,7 +247,7 @@ class VolumeDialog {
                       Row(
                         mainAxisAlignment: MainAxisAlignment.end,
                         children: [
-                          GestureDetector(
+                          RemoteTap(
                             onTap: () {
                               // Reset means "100%, no boost" — not max slider.
                               combined = 1.0;
@@ -273,7 +274,7 @@ class VolumeDialog {
 
                           const SizedBox(width: 12),
 
-                          GestureDetector(
+                          RemoteTap(
                             onTap: () {
                               onVolumeChange(originalVolume);
                               if (canBoost) onBoostChange(originalBoost);

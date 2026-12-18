@@ -9,6 +9,7 @@ import '../../../Utils/app_palette.dart';
 import '../../../VideoPLayer/VideoList/video_list.dart';
 import '../../../ads/ads_manager.dart';
 import '../DialogHomeScreen/FolderInfoDialog/folder_info_dialog.dart';
+import '../folder_colors.dart';
 import '../folder_style.dart';
 import '../hidden_folders.dart';
 
@@ -29,8 +30,7 @@ class FolderBottomSheet {
   }) {
     final lang = context.read<LocaleProvider>().locale.languageCode;
     String t(String key) => HomeStrings.t(lang, key);
-    final style = FolderStyle.of(
-        videos.name.trim().isEmpty ? 'sd card' : videos.name);
+    final style = FolderColors.styleOf(videos);
     final hidden = HiddenFolders.isHidden(videos.id);
     final hasPath = location.trim().isNotEmpty && location != '—';
 
@@ -68,14 +68,11 @@ class FolderBottomSheet {
                   padding: const EdgeInsets.fromLTRB(18, 0, 18, 14),
                   child: Row(
                     children: [
-                      Container(
-                        width: 52,
-                        height: 52,
-                        decoration: BoxDecoration(
-                          color: style.color.withValues(alpha: 0.13),
-                          borderRadius: BorderRadius.circular(15),
-                        ),
-                        child: Icon(style.icon, color: style.color, size: 27),
+                      FolderIconTile(
+                        style: style,
+                        size: 52,
+                        radius: 15,
+                        filled: HomeFolderView.colorful.value,
                       ),
                       const SizedBox(width: 14),
                       Expanded(
@@ -164,6 +161,15 @@ class FolderBottomSheet {
                       modifiedDate: date,
                       videos: videos,
                     );
+                  },
+                ),
+                _Action(
+                  icon: Icons.palette_outlined,
+                  color: style.color,
+                  label: t('home_menu_color'),
+                  onTap: () {
+                    close();
+                    FolderColors.pick(context, videos, folderName);
                   },
                 ),
                 if (hasPath)

@@ -3,7 +3,11 @@ import 'dart:io';
 
 import 'package:audio_service/audio_service.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart' show Localizations;
+import 'package:fluttertoast/fluttertoast.dart';
 import 'package:just_audio/just_audio.dart';
+import '../../app_globals.dart';
+import '../../NotifyListeners/LanguageProvider/music_strings.dart';
 import 'package:on_audio_query_forked/on_audio_query.dart';
 import 'package:path_provider/path_provider.dart';
 
@@ -198,9 +202,13 @@ class GlobalAudioController {
   /// with, so it builds a single-item queue directly and clears
   /// [currentSongs] — the full-player artwork carousel falls back to a plain
   /// music-note icon for it instead of crashing on a fake id.
-  Future<void> playExternalUri(String uriString, {String? title}) async {
+  ///
+  /// Returns false when the file can't be played (corrupt, unsupported codec,
+  /// revoked content:// permission): just_audio throws a PlatformException
+  /// "Source error" for those, which used to go uncaught.
+  Future<bool> playExternalUri(String uriString, {String? title}) async {
     final uri = Uri.tryParse(uriString);
-    if (uri == null) return;
+    if (uri == null) return false;
 
     final item = MediaItem(
       id: uriString,
@@ -211,14 +219,84 @@ class GlobalAudioController {
     currentSongs.value = [];
     currentIndex.value = 0;
 
-    await handler.setPlaylist(
-      items: [item],
-      sources: [AudioSource.uri(uri, tag: item)],
-      initialIndex: 0,
-      autoplay: true,
-    );
+    try {
+      await handler.setPlaylist(
+        items: [item],
+        sources: [AudioSource.uri(uri, tag: item)],
+        initialIndex: 0,
+        autoplay: true,
+      );
+    } catch (e) {
+      debugPrint('[audio] external uri not playable: $e');
+      await _stopAfterLoadFailure();
+      _toastUnplayable();
+      return false;
+    }
 
     hasPlayedOnce.value = true;
+    return true;
+  }
+
+  /// Plays a list of files or content uris as one queue, starting at
+  /// [index] — the TV's songs, which include files found on USB drives and
+  /// so have no library id. Returns false when the queue can't be loaded.
+  Future<bool> playUris(
+    List<({String uri, String title, String? artist})> tracks,
+    int index, {
+    String source = '',
+  }) async {
+    final items = <MediaItem>[];
+    final sources = <AudioSource>[];
+    for (final t in tracks) {
+      final uri = t.uri.startsWith('/') ? Uri.file(t.uri) : Uri.tryParse(t.uri);
+      if (uri == null) continue;
+      final item = MediaItem(id: t.uri, title: t.title, artist: t.artist ?? 'Unknown');
+      items.add(item);
+      sources.add(AudioSource.uri(uri, tag: item));
+    }
+    if (items.isEmpty) return false;
+
+    currentSongs.value = [];
+    currentIndex.value = index.clamp(0, items.length - 1);
+    queueSource.value = source;
+
+    try {
+      await handler.setPlaylist(
+        items: items,
+        sources: sources,
+        initialIndex: currentIndex.value,
+        autoplay: true,
+      );
+    } catch (e) {
+      debugPrint('[audio] uri queue not playable: $e');
+      await _stopAfterLoadFailure();
+      _toastUnplayable();
+      return false;
+    }
+    hasPlayedOnce.value = true;
+    return true;
+  }
+
+  /// Clears the half-loaded queue after a source fails to load, so the mini
+  /// player doesn't keep showing a track that will never play.
+  Future<void> _stopAfterLoadFailure() async {
+    try {
+      await handler.stop();
+    } catch (_) {}
+  }
+
+  /// "This file can't be played" — a toast, because the callers (Open with,
+  /// splash, the file picker) may have no Scaffold on screen yet.
+  void _toastUnplayable() {
+    try {
+      final ctx = navigatorKey.currentContext;
+      final lang = ctx == null
+          ? 'en'
+          : (Localizations.maybeLocaleOf(ctx)?.languageCode ?? 'en');
+      Fluttertoast.showToast(msg: MusicStrings.t(lang, 'music_file_unplayable'));
+    } catch (e) {
+      debugPrint('[audio] unplayable toast failed: $e');
+    }
   }
 
   // ---------------- Play playlist ----------------
@@ -273,12 +351,20 @@ class GlobalAudioController {
     currentSongs.value = playable;
     currentIndex.value = startIndex;
 
-    await handler.setPlaylist(
-      items: mediaItems,
-      sources: sources,
-      initialIndex: startIndex,
-      autoplay: true,
-    );
+    try {
+      await handler.setPlaylist(
+        items: mediaItems,
+        sources: sources,
+        initialIndex: startIndex,
+        autoplay: true,
+      );
+    } catch (e) {
+      // A deleted or corrupt library file throws the same "Source error".
+      debugPrint('[audio] playlist load failed: $e');
+      await _stopAfterLoadFailure();
+      _toastUnplayable();
+      return;
+    }
 
     hasPlayedOnce.value = true;
 

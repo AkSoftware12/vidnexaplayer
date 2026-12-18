@@ -73,7 +73,12 @@ class BackgroundAudioHandler extends BaseAudioHandler
     mediaItem.add(items[start]);
 
     if (autoplay) {
-      await _player.play();
+      // Not awaited: just_audio's play() only completes when playback is
+      // paused, stopped or finished, so awaiting it held every caller of
+      // setPlaylist (and its try/catch) for the whole song.
+      unawaited(_player.play().catchError((Object e) {
+        debugPrint('Playback error: $e');
+      }));
     } else {
       await _player.pause();
     }

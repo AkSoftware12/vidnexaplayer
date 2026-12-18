@@ -22,6 +22,13 @@ import '../MusicUi/player_heroes.dart';
 import '../MusicUi/player_sheets.dart';
 import '../MusicUi/player_themes.dart';
 import '../Queue/queue_screen.dart';
+import '../../NotifyListeners/LanguageProvider/feature_strings.dart';
+import '../../features/air_gesture/air_gesture_service.dart';
+import '../../features/air_gesture/air_gesture_ui.dart';
+import '../../features/ringtone/ringtone_cutter_page.dart';
+import '../../features/themes/app_theme.dart';
+import '../../features/themes/app_theme_controller.dart';
+import '../../features/themes/theme_effects.dart';
 
 class PositionData {
   final Duration position;
@@ -62,8 +69,43 @@ class _FullPlayerScreenState extends State<FullPlayerScreen> {
   @override
   void initState() {
     super.initState();
-    // Also drops an ad-unlocked theme whose 30 minutes ran out.
+    // Also drops an ad-unlocked theme whose 24 hours ran out.
     PlayerThemeStore.instance.enforce();
+    // Air Gesture works while this screen is open.
+    _airDetach = AirGestureService.instance.attach(AirGestureHandler(
+      onAction: _onAirAction,
+      onResume: () async => GlobalAudioController().play(),
+    ));
+  }
+
+  VoidCallback? _airDetach;
+
+  @override
+  void dispose() {
+    _airDetach?.call();
+    super.dispose();
+  }
+
+  Future<void> _onAirAction(AirAction a) async {
+    final audio = GlobalAudioController();
+    try {
+      switch (a) {
+        case AirAction.playPause:
+          audio.player.playing ? audio.pause() : audio.play();
+        case AirAction.pause:
+          audio.pause();
+        case AirAction.next:
+          audio.next();
+        case AirAction.previous:
+          audio.previous();
+        case AirAction.back10:
+          await audio.seekBackward();
+        case AirAction.forward10:
+          await audio.seekForward();
+        case AirAction.none:
+          break;
+      }
+    } catch (_) {}
   }
 
   /// The selected player theme's colours; set at the top of [build] and read
@@ -107,6 +149,13 @@ class _FullPlayerScreenState extends State<FullPlayerScreen> {
                             ? ImmersiveBackground(songId: int.tryParse(mediaItem.id))
                             : const MusicBackdrop(),
                       ),
+                      // New music themes: a light background animation.
+                      Positioned.fill(
+                        child: theme.effect != ThemeEffect.none &&
+                                AppThemeController.instance.effectsAllowed
+                            ? ThemeEffectLayer(effect: theme.effect, color: _p.accent)
+                            : const SizedBox.shrink(),
+                      ),
                       SafeArea(
                         child: Column(
                           children: [
@@ -118,6 +167,13 @@ class _FullPlayerScreenState extends State<FullPlayerScreen> {
                             _controls(audio),
                             _actionsCard(context, audio, mediaItem, lang),
                           ],
+                        ),
+                      ),
+                      // Air Gesture "on" chip and the pill after each gesture.
+                      Positioned.fill(
+                        child: AirGestureOverlay(
+                          showChip: true,
+                          chipTop: MediaQuery.of(context).padding.top + 64,
                         ),
                       ),
                     ],
@@ -1007,6 +1063,24 @@ class _FullPlayerScreenState extends State<FullPlayerScreen> {
                   onTap: () {
                     Navigator.pop(context);
                     shareMediaItem(song);
+                  },
+                ),
+
+                _premiumOptionTile(
+                  icon: Icons.content_cut_rounded,
+                  title: FeatureStrings.t(lang, 'rt_menu'),
+                  subtitle: FeatureStrings.t(lang, 'rt_menu_sub'),
+                  onTap: () {
+                    Navigator.pop(context);
+                    String? path;
+                    for (final s in audio.currentSongs.value) {
+                      if (s.id.toString() == song.id) {
+                        path = s.data;
+                        break;
+                      }
+                    }
+                    if (path == null || path.isEmpty) return;
+                    openRingtoneCutter(context, path: path, title: song.title, subtitle: song.artist);
                   },
                 ),
 

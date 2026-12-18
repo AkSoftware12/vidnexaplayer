@@ -1,6 +1,9 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:videoplayer/ads/ad_config.dart';
+import 'package:videoplayer/features/tv/tv_library.dart';
 import 'package:videoplayer/features/tv/tv_mode.dart';
+import 'package:videoplayer/features/tv/tv_prefs.dart';
+import 'package:videoplayer/features/tv/tv_usb.dart';
 import 'package:videoplayer/features/tv/tv_ui.dart';
 
 void main() {
@@ -48,5 +51,20 @@ void main() {
 
   test('every TV string has Hindi', () {
     expect(TvStrings.keys.where((k) => !TvStrings.hasHindi(k)), isEmpty);
+  });
+
+  test('TV folder ids match MediaStore bucket ids (Java hashCode of the lower-cased path)', () {
+    expect(tvBucketId('abc'), '96354');
+    expect(tvBucketId('/storage/emulated/0/DCIM/Camera'), tvBucketId('/storage/emulated/0/dcim/camera'));
+    expect(tvBucketId('/storage/emulated/0/dcim/camera'), '-1739773001');
+  });
+
+  test('TV settings cycle through their choices', () {
+    expect(TvPrefs.next(TvPrefs.autoNextChoices, 0), 5);
+    expect(TvPrefs.next(TvPrefs.autoNextChoices, 15), 0);
+    expect(TvPrefs.next(const [10, 15, 30], 5), 10);
+    expect(tvBytes(0), '0 B');
+    expect(tvBytes(1536), '1.5 KB');
+    expect(tvBytes(44023414784), '41 GB');
   });
 }

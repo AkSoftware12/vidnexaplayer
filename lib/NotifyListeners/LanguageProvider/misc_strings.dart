@@ -8,7 +8,6 @@ import 'translations/pt.dart';
 import 'translations/es.dart';
 /// Tiny in-code translation table for miscellaneous, scattered UI surfaces
 /// (notifications screen, toolbar color picker, internet banner, rating /
-/// feedback popup, ad "Sponsored" labels, voice search) that aren't covered
 /// by [AppStrings]. Kept as a fully separate namespace/class on purpose so
 /// parallel work on other screens doesn't collide with the same file.
 ///
@@ -62,37 +61,6 @@ class MiscStrings {
           'time. Trying filters stays free, and you can close this and keep '
           'using everything else.',
 
-      // ---- Voice search ----
-      'voice_search_title': 'Voice Search',
-      'voice_search_listening': 'Listening...',
-      'voice_search_found_template': 'Found {count} {noun}',
-      'voice_search_noun_videos': 'videos',
-      'voice_search_noun_photos': 'photos',
-      'voice_search_noun_songs': 'songs',
-      'voice_search_video_unavailable': 'This video is no longer available.',
-      'voice_search_photo_unavailable': 'This photo is no longer available.',
-      'voice_search_song_unavailable': 'This song is no longer available.',
-      'voice_search_hint_try': 'Tap the mic and try a command like:',
-      'voice_search_processing': 'Processing...',
-      'voice_search_searching': 'Searching...',
-      'voice_search_no_results_template': 'No {noun} found',
-      'voice_search_try_saying': 'Try saying:',
-      'voice_search_mic_needed_title': 'Microphone access needed',
-      'voice_search_mic_needed_subtitle':
-          'Voice search needs microphone access to hear your command. '
-          'You can grant it from Settings.',
-      'voice_search_open_settings': 'Open Settings',
-      'voice_search_mic_disclosure_title': 'Use the microphone?',
-      'voice_search_mic_disclosure_body':
-          'Voice search listens only while the mic button is on. Your '
-          "phone's speech service (usually Google) turns what you say into "
-          'text, and may send the audio to Google to do that. Vidnexa does not '
-          'record or store your voice.',
-      'voice_search_mic_disclosure_yes': 'Continue',
-      'voice_search_mic_disclosure_no': 'Not now',
-      'voice_search_something_wrong': 'Something went wrong',
-      'voice_search_please_try_again': 'Please try again.',
-      'voice_search_try_again': 'Try Again',
     },
     'es': esMisc,
     'pt': ptMisc,
@@ -148,36 +116,6 @@ class MiscStrings {
           'चाहें उतनी सेव करें। फ़िल्टर आज़माना हमेशा फ़्री है, और इसे बंद '
           'करके बाकी सब कुछ वैसे ही इस्तेमाल कर सकते हैं।',
 
-      // ---- Voice search ----
-      'voice_search_title': 'आवाज़ से खोजें',
-      'voice_search_listening': 'सुन रहा है...',
-      'voice_search_found_template': '{count} {noun} मिले',
-      'voice_search_noun_videos': 'वीडियो',
-      'voice_search_noun_photos': 'फ़ोटो',
-      'voice_search_noun_songs': 'गाने',
-      'voice_search_video_unavailable': 'यह वीडियो अब उपलब्ध नहीं है।',
-      'voice_search_photo_unavailable': 'यह फ़ोटो अब उपलब्ध नहीं है।',
-      'voice_search_song_unavailable': 'यह गाना अब उपलब्ध नहीं है।',
-      'voice_search_hint_try': 'माइक पर टैप करें और ऐसा कमांड आज़माएं:',
-      'voice_search_processing': 'प्रोसेस हो रहा है...',
-      'voice_search_searching': 'खोजा जा रहा है...',
-      'voice_search_no_results_template': '{noun} नहीं मिले',
-      'voice_search_try_saying': 'यह बोलकर देखें:',
-      'voice_search_mic_needed_title': 'माइक्रोफ़ोन एक्सेस आवश्यक है',
-      'voice_search_mic_needed_subtitle':
-          'आपका कमांड सुनने के लिए आवाज़ से खोज को माइक्रोफ़ोन एक्सेस चाहिए। '
-          'आप इसे सेटिंग्स से दे सकते हैं।',
-      'voice_search_open_settings': 'सेटिंग्स खोलें',
-      'voice_search_mic_disclosure_title': 'माइक्रोफ़ोन इस्तेमाल करें?',
-      'voice_search_mic_disclosure_body':
-          'वॉइस सर्च सिर्फ़ तब सुनता है जब माइक बटन चालू हो। आपके फ़ोन की स्पीच '
-          'सर्विस (आमतौर पर Google) आपकी बात को टेक्स्ट में बदलती है, और इसके लिए '
-          'आवाज़ Google को भेज सकती है। Vidnexa आपकी आवाज़ रिकॉर्ड या सेव नहीं करता।',
-      'voice_search_mic_disclosure_yes': 'जारी रखें',
-      'voice_search_mic_disclosure_no': 'अभी नहीं',
-      'voice_search_something_wrong': 'कुछ गलत हो गया',
-      'voice_search_please_try_again': 'कृपया फिर से प्रयास करें।',
-      'voice_search_try_again': 'फिर से प्रयास करें',
     },
   };
 
